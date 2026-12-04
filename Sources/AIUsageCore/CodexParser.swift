@@ -23,8 +23,8 @@ public struct CodexUsage: Codable, Equatable, Sendable {
     }
 
     /// Before a quota window starts, Codex can report zero usage and a projected reset that
-    /// moves forward every poll. These projections do not belong in quota history or the chart.
-    public var chartWindows: [UsageWindow] {
+    /// moves forward every poll. Keep that live reading out of saved quota history.
+    public var historyWindows: [UsageWindow] {
         windows.filter { $0.usedPercent > 0 || $0.observedAt >= $0.startsAt }
     }
 }

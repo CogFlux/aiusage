@@ -67,7 +67,7 @@ enum UsageHistoryChecks {
 
         let pages = history.instances(of: .fiveHour, including: reading(0, 0))
         Harness.equal(pages.map(\.resetsAt), [older, reset, newer], "current placeholder belongs in date order")
-        Harness.equal(pages.map { $0.points.isEmpty }, [false, true, false], "current page can have no readings")
+        Harness.equal(pages[1].points, [.init(at: t0, usedPercent: 0)], "current page uses the latest observed reading")
 
         let jittered = reading(0, 0, resetsAt: newer.addingTimeInterval(60))
         Harness.equal(history.instances(of: .fiveHour, including: jittered).map(\.resetsAt), [older, newer],

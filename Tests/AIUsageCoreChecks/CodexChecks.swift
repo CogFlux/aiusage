@@ -15,7 +15,8 @@ enum CodexChecks {
         fallsBackToTheSingleBucketView()
         skipsWindowsOfUnknownLength()
         resetLandsInTheFollowingMinute()
-        chartOmitsProjectedResetsBeforeAWindowStarts()
+        historyOmitsProjectedResetsBeforeAWindowStarts()
+        chartsZeroAfterResetAndRecordsResumedUsage()
         alertsKnowTheirProvider()
         layoutKeepsEveryProviderOnce()
         layoutFiltersAndFallsBack()
@@ -95,17 +96,50 @@ enum CodexChecks {
         Harness.equal(resets, [Date(timeIntervalSince1970: 1_791_454_320)], "jitter absorbed, one minute later")
     }
 
-    static func chartOmitsProjectedResetsBeforeAWindowStarts() {
+    static func historyOmitsProjectedResetsBeforeAWindowStarts() {
         let weeklyReset = at.addingTimeInterval(WindowKind.sevenDay.duration + 60)
         let projection = UsageWindow(kind: .sevenDay, usedPercent: 0, resetsAt: weeklyReset, observedAt: at)
         let zeroReading = UsageWindow(kind: .fiveHour, usedPercent: 0,
                                       resetsAt: at.addingTimeInterval(3600), observedAt: at)
         var usage = CodexUsage(observedAt: at, windows: [projection, zeroReading])
-        Harness.equal(usage.chartWindows, [zeroReading], "only the started window is charted")
+        Harness.equal(usage.historyWindows, [zeroReading], "only the started window is saved")
         Harness.equal(usage.window(.sevenDay), projection, "the quota display still receives its reported window")
 
         usage.windows[0].usedPercent = 1
-        Harness.equal(usage.chartWindows, usage.windows, "usage proves the window started despite reset rounding")
+        Harness.equal(usage.historyWindows, usage.windows, "usage proves the window started despite reset rounding")
+    }
+
+    static func chartsZeroAfterResetAndRecordsResumedUsage() {
+        let kind = WindowKind.sevenDay
+        let previousEnd = at.addingTimeInterval(-120)
+        var history = UsageHistory()
+        history.record(UsageWindow(kind: kind, usedPercent: 42, resetsAt: previousEnd,
+                                   observedAt: previousEnd.addingTimeInterval(-300)))
+
+        for observedAt in [at, at.addingTimeInterval(900)] {
+            let projectedEnd = observedAt.addingTimeInterval(kind.duration + 60)
+            let idle = UsageWindow(kind: kind, usedPercent: 0, resetsAt: projectedEnd, observedAt: observedAt)
+            history.record(CodexUsage(observedAt: observedAt, windows: [idle]).historyWindows)
+            let pages = history.instances(of: kind, including: idle)
+            Harness.equal(pages.map(\.resetsAt), [previousEnd, projectedEnd], "idle polls keep a single live page")
+            Harness.equal(pages.last?.points, [.init(at: observedAt, usedPercent: 0)], "chart shows the observed zero")
+            Harness.equal(pages.last?.chartStartsAt, observedAt, "the zero reading is inside the plot")
+        }
+        Harness.equal(history.instances(of: kind).count, 1, "idle projections are absent from history")
+
+        let resumedAt = at.addingTimeInterval(1800)
+        let nextEnd = resumedAt.addingTimeInterval(kind.duration + 60)
+        let resumed = UsageWindow(kind: kind, usedPercent: 5, resetsAt: nextEnd, observedAt: resumedAt)
+        history.record(CodexUsage(observedAt: resumedAt, windows: [resumed]).historyWindows)
+        let started = history.instances(of: kind)
+        Harness.equal(started.map(\.resetsAt), [previousEnd, nextEnd], "the first new use starts a saved page")
+        Harness.equal(started.last?.chartStartsAt, resumedAt, "reset rounding does not hide the first use")
+
+        let creditedAt = resumedAt.addingTimeInterval(300)
+        let credited = UsageWindow(kind: kind, usedPercent: 0, resetsAt: nextEnd, observedAt: creditedAt)
+        history.record(CodexUsage(observedAt: creditedAt, windows: [credited]).historyWindows)
+        Harness.equal(history.instances(of: kind).last?.points.map(\.usedPercent), [5, 0],
+                      "a credit that resets usage within the same window is recorded")
     }
 
     static func alertsKnowTheirProvider() {

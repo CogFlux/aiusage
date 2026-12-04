@@ -35,6 +35,14 @@ public struct UsageHistory: Codable, Equatable, Sendable {
         public var id: String { "\(kind.rawValue)@\(Int(resetsAt.timeIntervalSince1970))" }
 
         public var startsAt: Date { UsageWindow(kind: kind, usedPercent: 0, resetsAt: resetsAt).startsAt }
+
+        /// Allow a real reading just before the inferred start when the reset time was rounded.
+        public var chartStartsAt: Date {
+            let start = startsAt
+            guard let first = points.first, start.timeIntervalSince(first.at) <= UsageHistory.sameInstanceTolerance
+            else { return start }
+            return min(start, first.at)
+        }
     }
 
     /// One stretch of the chart's line. `measured` is false for the straight line across a gap
@@ -111,17 +119,24 @@ public struct UsageHistory: Codable, Equatable, Sendable {
         return true
     }
 
-    /// Instances with readings in the plotted range, plus the current window if needed, oldest first.
+    /// Recorded pages plus a live fallback from the latest reading when needed, oldest first.
     public func instances(of kind: WindowKind, including current: UsageWindow? = nil) -> [Instance] {
         var recorded = instances.filter { instance in
             guard instance.kind == kind else { return false }
-            let start = instance.startsAt
-            return instance.points.contains { $0.at <= instance.resetsAt && $0.until >= start }
+            let nominalStart = instance.startsAt
+            let chartStart = instance.chartStartsAt
+            return instance.points.contains {
+                // A legacy zero-only projection is not a historical quota window.
+                $0.at <= instance.resetsAt && $0.until >= ($0.usedPercent == 0 ? nominalStart : chartStart)
+            }
         }
         if let current, current.kind == kind, !recorded.contains(where: {
             abs($0.resetsAt.timeIntervalSince(current.resetsAt)) <= Self.sameInstanceTolerance
         }) {
-            recorded.append(Instance(kind: kind, resetsAt: current.resetsAt, points: []))
+            let point = Point(at: current.observedAt, usedPercent: current.usedPercent)
+            var page = Instance(kind: kind, resetsAt: current.resetsAt, points: [point])
+            if point.at < page.chartStartsAt || point.at >= page.resetsAt { page.points = [] }
+            recorded.append(page)
         }
         return recorded.sorted { $0.resetsAt < $1.resetsAt }
     }

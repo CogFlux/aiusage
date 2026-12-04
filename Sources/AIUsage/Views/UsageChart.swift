@@ -207,8 +207,9 @@ struct UsageChart: View {
                 if instance.points.isEmpty {
                     empty
                 } else {
-                    let live = now < instance.resetsAt && now >= instance.startsAt
-                    UsageWindowPlot(kind: instance.kind, start: instance.startsAt, end: instance.resetsAt,
+                    let start = instance.chartStartsAt
+                    let live = now < instance.resetsAt && now >= start
+                    UsageWindowPlot(kind: instance.kind, start: start, end: instance.resetsAt,
                                     segments: UsageHistory.segments(instance),
                                     checkpoint: live ? checkpoint(instance.kind) : nil, now: now)
                         .id(instance.id)
@@ -291,7 +292,7 @@ struct UsageChart: View {
         let locale = store.locale
         let day = Date.FormatStyle.dateTime.month(.abbreviated).day().locale(locale)
         let time = Date.FormatStyle.dateTime.hour().minute().locale(locale)
-        let start = instance.startsAt
+        let start = instance.chartStartsAt
         if instance.kind == .fiveHour {
             let range = start.formatted(time) + "–" + instance.resetsAt.formatted(time)
             return Calendar.current.isDate(start, inSameDayAs: now) ? range : start.formatted(day) + " " + range

@@ -30,7 +30,7 @@ struct CodexSection: View {
             }
             if store.chartProviders.contains(.codex) {
                 UsageChart(kinds: codex.displayedWindowKinds, history: codex.history,
-                           current: { kind in codex.usage?.chartWindows.first { $0.kind == kind } },
+                           current: { codex.usage?.window($0) },
                            checkpoint: { codex.pace(for: $0)?.checkpoint },
                            now: codex.now)
             }
