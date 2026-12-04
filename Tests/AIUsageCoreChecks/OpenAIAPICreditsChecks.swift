@@ -7,6 +7,25 @@ enum OpenAIAPICreditsChecks {
         let february = iso.date(from: "2027-02-15T12:00:00Z")!
         let start = iso.date(from: "2027-01-31T16:30:00Z")!
         let end = iso.date(from: "2027-02-28T16:30:00Z")!
+        let januaryStart = iso.date(from: "2027-01-01T00:00:00Z")!
+        let februaryStart = iso.date(from: "2027-02-01T00:00:00Z")!
+        let marchStart = iso.date(from: "2027-03-01T00:00:00Z")!
+        let beforeUTCRollover = iso.date(from: "2027-02-01T07:59:59+08:00")!
+        Harness.equal(OpenAIAPICredits.calendarMonth(containing: beforeUTCRollover),
+                      DateInterval(start: januaryStart, end: februaryStart), "API month follows UTC even after local midnight")
+        Harness.equal(OpenAIAPICredits.calendarMonth(containing: februaryStart),
+                      DateInterval(start: februaryStart, end: marchStart), "API spend rolls over at midnight UTC on the first")
+        let februaryMonth = DateInterval(start: februaryStart, end: marchStart)
+        Harness.equal(OpenAIAPICredits.costsQueryEnd(for: februaryMonth, now: february),
+                      iso.date(from: "2027-02-16T00:00:00Z")!, "API costs request includes today's UTC bucket")
+        let beforeMarch = iso.date(from: "2027-02-28T23:59:59Z")!
+        Harness.equal(OpenAIAPICredits.costsQueryEnd(for: februaryMonth, now: beforeMarch),
+                      marchStart, "API costs cutoff at month end stays exclusive of the next month")
+        Harness.equal(OpenAIAPICredits.costsQueryEnd(for: februaryMonth, now: marchStart.addingTimeInterval(60)),
+                      marchStart, "A completed API costs period retains its original end")
+        let nearRenewal = DateInterval(start: start, end: end)
+        Harness.equal(OpenAIAPICredits.costsQueryEnd(for: nearRenewal, now: end.addingTimeInterval(-60)),
+                      marchStart, "An active Pro cycle ending later today includes today's recorded costs")
         let subscription = CodexSubscription(plan: "pro_200", activeStart: start, activeUntil: end)
         let detected = OpenAIAPICredits.subscriptionCycle(containing: february, subscription: subscription)
         Harness.equal(detected, DateInterval(start: start, end: end), "Pro billing timestamps take precedence over an estimated day")
@@ -42,21 +61,34 @@ enum OpenAIAPICreditsChecks {
         Harness.equal(checkpoints.checkpoint(for: window), nil, "clearing API re-pace restores the baseline")
 
         let page = decode("""
-            {"data":[{"results":[{"amount":{"value":0.13,"currency":"usd"}},
+            {"data":[{"end_time":2000,"results":[{"amount":{"value":0.20,"currency":"usd"}}]},
+                     {"end_time":1000,"results":[{"amount":{"value":0.13,"currency":"usd"}},
                                  {"amount":{"value":-0.03,"currency":"USD"}}]},
-                     {"results":[{"amount":{"value":0.20,"currency":"usd"}}]}],
+                     {"end_time":2000,"results":[]}],
              "has_more":true,"next_page":"next"}
             """)
-        Harness.equal(page?.spend, Decimal(string: "0.30"), "costs include all buckets and adjustments")
+        let buckets = page?.buckets ?? []
+        Harness.equal(buckets.reduce(Decimal.zero) { $0 + $1.spend }, Decimal(string: "0.30"),
+                      "costs include all buckets and adjustments")
         Harness.equal(page?.nextPage, "next", "costs continuation cursor is decoded")
+        let chartCycle = DateInterval(start: Date(timeIntervalSince1970: 500), end: Date(timeIntervalSince1970: 3000))
+        let cutoff = Date(timeIntervalSince1970: 1500)
+        let points = OpenAIAPICredits.spendingPoints(buckets: buckets, cycle: chartCycle, through: cutoff, allowance: 1)
+        Harness.equal(points, [
+            .init(at: chartCycle.start, usedPercent: 0),
+            .init(at: Date(timeIntervalSince1970: 1000), usedPercent: 10),
+            .init(at: cutoff, usedPercent: 30),
+        ], "API chart starts at renewal, orders costs and ends its partial bucket at the refresh time")
         Harness.equal(decode("""
             {"data":[],"has_more":false,"next_page":null}
-            """)?.spend, 0, "empty costs page has zero spend")
+            """)?.buckets.count, 0, "empty costs page has no buckets")
+        let noSpend = OpenAIAPICredits.spendingPoints(buckets: [], cycle: chartCycle, through: cutoff, allowance: 1)
+        Harness.equal(noSpend.last, .init(at: cutoff, usedPercent: 0), "empty costs show zero used through the refresh")
         Harness.check(decode("""
             {"data":[],"has_more":true,"next_page":null}
             """) == nil, "missing continuation cannot silently undercount spend")
         Harness.check(decode("""
-            {"data":[{"results":[{"amount":{"value":4,"currency":"eur"}}]}],"has_more":false}
+            {"data":[{"end_time":1000,"results":[{"amount":{"value":4,"currency":"eur"}}]}],"has_more":false}
             """) == nil, "non-USD costs cannot be used for a USD estimate")
     }
 

@@ -9,20 +9,38 @@ final class OpenAIAPICreditsStore: ObservableObject {
         static let enabled = "openAIAPICreditsEnabled"
         static let allowance = "openAIAPICreditAllowance"
         static let checkpoints = "openAIAPICreditCheckpoints"
+        static let grantSnapshot = "openAIAPICreditGrantSnapshot"
     }
 
     private static let keyFileURL = HookInstaller.supportDir.appendingPathComponent("openai-api.key")
 
     static let adminKeysURL = URL(string: "https://platform.openai.com/settings/organization/admin-keys")!
-    static let billingURL = URL(string: "https://platform.openai.com/settings/organization/billing/overview")!
+    static let creditGrantsURL = URL(string: "https://platform.openai.com/settings/organization/billing/credit-grants")!
 
-    enum Issue: Equatable {
+    enum Issue: Error, Equatable {
         case keyFile
         case invalidKey
         case unauthorized
         case http(Int)
         case malformed
         case network
+    }
+
+    struct GrantSnapshot: Codable, Equatable {
+        let total: Decimal
+        let used: Decimal
+        let observedAt: Date
+
+        var remaining: Decimal { total - used }
+        var isValid: Bool { total > 0 && used >= 0 && used <= total }
+
+        static func load(from defaults: UserDefaults) -> Self? {
+            guard let raw = defaults.string(forKey: Keys.grantSnapshot) else { return nil }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            guard let snapshot = try? decoder.decode(Self.self, from: Data(raw.utf8)), snapshot.isValid else { return nil }
+            return snapshot
+        }
     }
 
     @Published var enabled: Bool {
@@ -38,7 +56,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
             guard allowance != oldValue else { return }
             UserDefaults.standard.set(NSDecimalNumber(decimal: allowance).stringValue, forKey: Keys.allowance)
             clearCheckpoint()
-            if (oldValue > 0) != (allowance > 0) { restart() }
+            if (oldValue > 0) != (allowance > 0) { restart(keepingMonthReading: true) }
         }
     }
     @Published private var checkpoints: CheckpointBook {
@@ -48,22 +66,53 @@ final class OpenAIAPICreditsStore: ObservableObject {
         }
     }
     @Published var apiKeyDraft = ""
+    @Published var grantTotalDraft: Decimal = 0
+    @Published var grantUsedDraft: Decimal = 0
     @Published private(set) var hasAPIKey: Bool
     @Published private(set) var isRefreshing = false
     @Published private(set) var issue: Issue?
     @Published private(set) var now = Date()
-    @Published private(set) var updatedAt: Date?
+    @Published private(set) var grantSnapshot: GrantSnapshot?
     @Published private var reading: Reading?
+    @Published private var monthReading: Reading?
     @Published private var subscription: CodexSubscription?
 
-    private struct Reading {
-        let cycle: DateInterval
-        let spend: Decimal
+    private struct Reading: Sendable {
+        let period: DateInterval
+        let buckets: [OpenAIAPICredits.CostBucket]
+        let through: Date
+        let updatedAt: Date
+
+        var spend: Decimal { buckets.reduce(0) { $0 + $1.spend } }
+    }
+
+    private var calendarMonth: DateInterval { OpenAIAPICredits.calendarMonth(containing: now) }
+
+    var monthSpend: Decimal? {
+        guard let monthReading, monthReading.period == calendarMonth else { return nil }
+        return monthReading.spend
+    }
+
+    var updatedAt: Date? {
+        let monthUpdate = monthReading?.period == calendarMonth ? monthReading?.updatedAt : nil
+        let cycleUpdate = reading?.period == cycle ? reading?.updatedAt : nil
+        return [monthUpdate, cycleUpdate].compactMap { $0 }.min()
     }
 
     var spend: Decimal? {
-        guard let reading, reading.cycle == cycle else { return nil }
-        return reading.spend
+        guard let reading, reading.period == cycle else { return nil }
+        return max(0, reading.spend)
+    }
+
+    var spendPeriod: DateInterval? {
+        guard let reading, reading.period == cycle else { return nil }
+        return DateInterval(start: reading.period.start, end: min(reading.through, reading.period.end))
+    }
+
+    var spendingPoints: [UsageHistory.Point] {
+        guard let reading, reading.period == cycle else { return [] }
+        return OpenAIAPICredits.spendingPoints(buckets: reading.buckets, cycle: reading.period,
+                                              through: reading.through, allowance: allowance)
     }
 
     var cycle: DateInterval? {
@@ -75,10 +124,10 @@ final class OpenAIAPICreditsStore: ObservableObject {
     }
 
     var budgetWindow: UsageWindow? {
-        guard allowance > 0, let spend, let cycle, let updatedAt else { return nil }
+        guard allowance > 0, let spend, let cycle, let reading else { return nil }
         let usedPercent = NSDecimalNumber(decimal: spend / allowance * 100).doubleValue
         guard usedPercent.isFinite else { return nil }
-        return UsageWindow(kind: .month, usedPercent: usedPercent, resetsAt: cycle.end, observedAt: updatedAt)
+        return UsageWindow(kind: .month, usedPercent: usedPercent, resetsAt: cycle.end, observedAt: reading.updatedAt)
     }
 
     var pace: Pace? {
@@ -110,8 +159,29 @@ final class OpenAIAPICreditsStore: ObservableObject {
         allowance = Decimal(string: defaults.string(forKey: Keys.allowance) ?? "",
                             locale: Locale(identifier: "en_US_POSIX")) ?? 0
         checkpoints = CheckpointBook(manual: CheckpointBook.decode(defaults.data(forKey: Keys.checkpoints)))
+        let snapshot = GrantSnapshot.load(from: defaults)
+        grantSnapshot = snapshot
+        grantTotalDraft = snapshot?.total ?? 0
+        grantUsedDraft = snapshot?.used ?? 0
         hasAPIKey = FileManager.default.fileExists(atPath: Self.keyFileURL.path)
         if enabled { refresh() }
+    }
+
+    func recordGrantSnapshot() {
+        let snapshot = GrantSnapshot(total: grantTotalDraft, used: grantUsedDraft, observedAt: Date())
+        guard snapshot.isValid else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(snapshot) else { return }
+        UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: Keys.grantSnapshot)
+        grantSnapshot = snapshot
+    }
+
+    func clearGrantSnapshot() {
+        UserDefaults.standard.removeObject(forKey: Keys.grantSnapshot)
+        grantSnapshot = nil
+        grantTotalDraft = 0
+        grantUsedDraft = 0
     }
 
     func saveKey() {
@@ -130,6 +200,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
         hasAPIKey = true
         apiKeyDraft = ""
         clearCheckpoint()
+        clearGrantSnapshot()
         restart()
     }
 
@@ -145,6 +216,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
         apiKeyDraft = ""
         hasAPIKey = false
         clearCheckpoint()
+        clearGrantSnapshot()
         restart()
     }
 
@@ -179,7 +251,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             hasAPIKey = false
             reading = nil
-            updatedAt = nil
+            monthReading = nil
             issue = nil
             return nil
         } catch {
@@ -188,14 +260,14 @@ final class OpenAIAPICreditsStore: ObservableObject {
         }
     }
 
-    private func restart() {
+    private func restart(keepingMonthReading: Bool = false) {
         refreshTask?.cancel()
         refreshTask = nil
         timer?.invalidate()
         timer = nil
         lastPollAt = nil
         reading = nil
-        updatedAt = nil
+        if !keepingMonthReading { monthReading = nil }
         issue = nil
         isRefreshing = false
         if enabled { refresh() }
@@ -205,7 +277,8 @@ final class OpenAIAPICreditsStore: ObservableObject {
         now = Date()
         menuOpenedAt = now
         guard enabled else { return }
-        if spend == nil || (updatedAt.map { now.timeIntervalSince($0) > CodexStore.refreshOnOpenAfter } ?? true) {
+        if monthSpend == nil || (allowance > 0 && cycle != nil && spend == nil)
+            || (updatedAt.map { now.timeIntervalSince($0) > CodexStore.refreshOnOpenAfter } ?? true) {
             refresh()
         } else if !isRefreshing {
             scheduleNextPoll()
@@ -215,14 +288,16 @@ final class OpenAIAPICreditsStore: ObservableObject {
     private func scheduleNextPoll() {
         timer?.invalidate()
         timer = nil
-        guard enabled, hasAPIKey, allowance > 0 else { return }
+        guard enabled, hasAPIKey else { return }
         let info = ProcessInfo.processInfo
         let constrained = info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical
         let now = Date()
         let wait = RefreshPolicy.delay(now: now, lastMenuOpenAt: menuOpenedAt, constrained: constrained,
                                        idleCap: CodexStore.idleCap) * jitter
         let due = (lastPollAt ?? now).addingTimeInterval(wait).timeIntervalSince(now)
-        let fireIn = RefreshPolicy.wait(due, wakingForResets: cycle.map { [$0.end] } ?? [], now: now)
+        var resets = [calendarMonth.end]
+        if allowance > 0, let cycle { resets.append(cycle.end) }
+        let fireIn = RefreshPolicy.wait(due, wakingForResets: resets, now: now)
         timer = Timer.scheduledTimer(withTimeInterval: max(fireIn, 1), repeats: false) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -237,41 +312,59 @@ final class OpenAIAPICreditsStore: ObservableObject {
 
         let latestSubscription = CodexStore.readSubscription()
         if latestSubscription != subscription { subscription = latestSubscription }
-        guard let key = loadKey(), allowance > 0 else { return }
+        guard let key = loadKey() else { return }
         lastPollAt = requestTime
         jitter = Double.random(in: RefreshPolicy.jitter)
-        let currentCycle = cycle
-        if reading?.cycle != currentCycle {
-            reading = nil
-            updatedAt = nil
-        }
-        guard let currentCycle else {
-            issue = nil
-            scheduleNextPoll()
-            return
-        }
+        let month = calendarMonth
+        let currentCycle = allowance > 0 ? cycle : nil
+        if monthReading?.period != month { monthReading = nil }
+        if reading?.period != currentCycle { reading = nil }
 
         isRefreshing = true
         issue = nil
         refreshTask = Task { [weak self] in
-            do {
-                let spend = try await OpenAIAPICreditsClient.fetchSpend(apiKey: key, cycle: currentCycle, now: requestTime)
-                guard !Task.isCancelled, let self else { return }
-                self.reading = Reading(cycle: currentCycle, spend: spend)
-                self.updatedAt = Date()
-            } catch {
-                guard !Task.isCancelled, let self else { return }
-                self.issue = Self.issue(for: error)
+            async let monthResult = Self.fetchReading(apiKey: key, period: month, now: requestTime)
+            let cycleResult: Result<Reading, Issue>?
+            if let currentCycle, currentCycle != month {
+                cycleResult = await Self.fetchReading(apiKey: key, period: currentCycle, now: requestTime)
+            } else {
+                cycleResult = currentCycle == month ? await monthResult : nil
             }
-            guard let self else { return }
+            let monthly = await monthResult
+            guard !Task.isCancelled, let self else { return }
+            switch monthly {
+            case .success(let value): self.monthReading = value
+            case .failure(let issue): self.issue = issue
+            }
+            if let cycleResult {
+                switch cycleResult {
+                case .success(let value): self.reading = value
+                case .failure(let issue): if self.issue == nil { self.issue = issue }
+                }
+            }
             self.now = Date()
             self.refreshTask = nil
             self.isRefreshing = false
-            self.scheduleNextPoll()
+            if self.calendarMonth != month || (currentCycle != nil && self.cycle != currentCycle) {
+                self.refresh()
+            } else {
+                self.scheduleNextPoll()
+            }
         }
     }
 
-    private static func issue(for error: Error) -> Issue {
+    private nonisolated static func fetchReading(apiKey: String, period: DateInterval,
+                                                 now: Date) async -> Result<Reading, Issue> {
+        do {
+            let buckets = try await OpenAIAPICreditsClient.fetchCosts(apiKey: apiKey, period: period, now: now)
+            return .success(Reading(period: period, buckets: buckets.filter { $0.end > period.start },
+                                    through: now, updatedAt: Date()))
+        } catch {
+            return .failure(issue(for: error))
+        }
+    }
+
+    private nonisolated static func issue(for error: Error) -> Issue {
         switch error {
         case OpenAIAPICreditsClient.FetchError.http(401), OpenAIAPICreditsClient.FetchError.http(403):
             return .unauthorized

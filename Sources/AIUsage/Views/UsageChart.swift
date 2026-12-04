@@ -4,18 +4,40 @@ import SwiftUI
 
 /// The header button that opens and closes a block's chart.
 struct ChartToggle: View {
-    let provider: Provider
+    private enum Visibility {
+        case provider(Provider)
+        case binding(Binding<Bool>)
+    }
+
+    private let visibility: Visibility
     @EnvironmentObject var store: UsageStore
 
+    init(provider: Provider) {
+        visibility = .provider(provider)
+    }
+
+    init(isShown: Binding<Bool>) {
+        visibility = .binding(isShown)
+    }
+
+    private var isShown: Bool {
+        switch visibility {
+        case let .provider(provider): return store.chartProviders.contains(provider)
+        case let .binding(binding): return binding.wrappedValue
+        }
+    }
+
     var body: some View {
-        let shown = store.chartProviders.contains(provider)
         Button {
-            store.toggleChart(provider)
+            switch visibility {
+            case let .provider(provider): store.toggleChart(provider)
+            case let .binding(binding): binding.wrappedValue.toggle()
+            }
         } label: {
             Image(systemName: "chart.xyaxis.line")
         }
         .buttonStyle(.borderless)
-        .foregroundStyle(shown ? Color.accentColor : Color.primary)
+        .foregroundStyle(isShown ? Color.accentColor : Color.primary)
         .help(store.strings.chartToggle)
     }
 }
@@ -166,37 +188,30 @@ struct UsageChart: View {
         return kinds.contains(store.menuBarKind) ? store.menuBarKind : kinds[0]
     }
 
-    /// The recorded instances of the kind, plus the current window when nothing is recorded for it yet.
-    private var instances: [UsageHistory.Instance] {
-        var list = history.history.instances(of: kind)
-        if let live = current(kind), history.history.instance(matching: live) == nil {
-            list.append(UsageHistory.Instance(kind: kind, resetsAt: live.resetsAt, points: []))
-        }
-        return list
-    }
-
-    private var shownIndex: Int? {
-        let list = instances
-        guard !list.isEmpty else { return nil }
+    private func shownIndex(in list: [UsageHistory.Instance], following defaultIndex: Int?) -> Int? {
         if let id = selection.instanceID, let index = list.firstIndex(where: { $0.id == id }) { return index }
-        if let live = current(kind), let index = list.lastIndex(where: {
-            abs($0.resetsAt.timeIntervalSince(live.resetsAt)) <= UsageHistory.sameInstanceTolerance
-        }) {
-            return index
-        }
-        return list.count - 1
+        return defaultIndex
     }
 
     var body: some View {
+        let live = current(kind)
+        let list = history.history.instances(of: kind, including: live)
+        let defaultIndex = live.flatMap { window in
+            list.lastIndex { abs($0.resetsAt.timeIntervalSince(window.resetsAt)) <= UsageHistory.sameInstanceTolerance }
+        } ?? list.indices.last
+        let index = shownIndex(in: list, following: defaultIndex)
         VStack(alignment: .leading, spacing: 6) {
-            controls
-            if let index = shownIndex {
-                let instance = instances[index]
+            controls(list, selected: index, following: defaultIndex)
+            if let index {
+                let instance = list[index]
                 if instance.points.isEmpty {
                     empty
                 } else {
-                    chart(instance)
-                    legend(instance)
+                    let live = now < instance.resetsAt && now >= instance.startsAt
+                    UsageWindowPlot(kind: instance.kind, start: instance.startsAt, end: instance.resetsAt,
+                                    segments: UsageHistory.segments(instance),
+                                    checkpoint: live ? checkpoint(instance.kind) : nil, now: now)
+                        .id(instance.id)
                 }
             } else {
                 empty
@@ -206,7 +221,7 @@ struct UsageChart: View {
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var controls: some View {
+    private func controls(_ list: [UsageHistory.Instance], selected index: Int?, following defaultIndex: Int?) -> some View {
         HStack(spacing: 6) {
             if kinds.count > 1 {
                 Picker("", selection: Binding(get: { kind }, set: {
@@ -220,32 +235,47 @@ struct UsageChart: View {
                 .fixedSize()
             }
             Spacer(minLength: 4)
-            let list = instances
-            let index = shownIndex
-            Button { step(-1) } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(.borderless)
+            arrow("chevron.left", label: s.chartEarlier) { step(-1, in: list, following: defaultIndex) }
                 .disabled((index ?? 0) <= 0)
-                .help(s.chartEarlier)
-            if let index {
-                Text(rangeLabel(list[index]))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            ZStack {
+                // Reserve the widest date range so changing pages keeps both buttons in place.
+                let shownID = index.map { list[$0].id }
+                ForEach(list) { instance in
+                    let isShown = instance.id == shownID
+                    Text(rangeLabel(instance))
+                        .opacity(isShown ? 1 : 0)
+                        .accessibilityHidden(!isShown)
+                }
             }
-            Button { step(1) } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(.borderless)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .layoutPriority(1)
+            arrow("chevron.right", label: s.chartLater) { step(1, in: list, following: defaultIndex) }
                 .disabled(index.map { $0 >= list.count - 1 } ?? true)
-                .help(s.chartLater)
         }
     }
 
-    private func step(_ offset: Int) {
-        let list = instances
-        guard let index = shownIndex, list.indices.contains(index + offset) else { return }
-        let target = list[index + offset]
-        // Back on the current window, follow it again so the chart moves on with the next reset.
-        let isLive = current(kind).map { abs($0.resetsAt.timeIntervalSince(target.resetsAt)) <= UsageHistory.sameInstanceTolerance } ?? false
-        selection.instanceID = isLive ? nil : target.id
+    private func arrow(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
+    private func step(_ offset: Int, in list: [UsageHistory.Instance], following defaultIndex: Int?) {
+        guard let index = shownIndex(in: list, following: defaultIndex), list.indices.contains(index + offset) else { return }
+        let target = index + offset
+        // Returning to the default page resumes following the provider's current window.
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            selection.instanceID = target == defaultIndex ? nil : list[target].id
+        }
     }
 
     private var empty: some View {
@@ -256,19 +286,49 @@ struct UsageChart: View {
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
     }
 
-    private func isLive(_ instance: UsageHistory.Instance) -> Bool {
-        now < instance.resetsAt && now >= instance.startsAt
+    /// A 5-hour window shows its hours and, for older windows, its day.
+    private func rangeLabel(_ instance: UsageHistory.Instance) -> String {
+        let locale = store.locale
+        let day = Date.FormatStyle.dateTime.month(.abbreviated).day().locale(locale)
+        let time = Date.FormatStyle.dateTime.hour().minute().locale(locale)
+        let start = instance.startsAt
+        if instance.kind == .fiveHour {
+            let range = start.formatted(time) + "–" + instance.resetsAt.formatted(time)
+            return Calendar.current.isDate(start, inSameDayAs: now) ? range : start.formatted(day) + " " + range
+        }
+        return start.formatted(day) + " – " + instance.resetsAt.formatted(day)
+    }
+}
+
+/// The used-percentage plot shared by sampled quota windows and API cost buckets.
+struct UsageWindowPlot: View {
+    let kind: WindowKind
+    let start: Date
+    let end: Date
+    let segments: [UsageHistory.Segment]
+    let checkpoint: PaceCheckpoint?
+    let now: Date
+    var showsOverage = false
+    @EnvironmentObject var store: UsageStore
+
+    private var s: Strings { store.strings }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            chart
+            legend
+        }
     }
 
-    private func chart(_ instance: UsageHistory.Instance) -> some View {
-        let start = instance.startsAt
-        let segments = UsageHistory.segments(instance)
+    private var chart: some View {
         let target = PaceConfig().targetPercent
-        let live = isLive(instance)
+        let live = now < end && now >= start
         // A re-pace or credit origin is known only for the window being reported now.
-        let origin = live ? checkpoint(instance.kind).flatMap { cp in
-            cp.at >= start && cp.at < instance.resetsAt ? cp : nil
+        let origin = live ? checkpoint.flatMap { cp in
+            cp.at >= start && cp.at < end ? cp : nil
         } : nil
+        let peak = showsOverage ? segments.flatMap(\.points).map(\.usedPercent).max() ?? 100 : 100
+        let upper = max(100, (peak / 50).rounded(.up) * 50)
         var inspectionSeries = segments.map { segment in
             InspectableSeries(points: segment.points.map { ChartSeries.Point(at: $0.at, value: $0.usedPercent) },
                               label: s.chartRecorded,
@@ -276,25 +336,25 @@ struct UsageChart: View {
                               color: segment.measured ? .accentColor : .secondary)
         }
         inspectionSeries.append(InspectableSeries(
-            points: [.init(at: start, value: 0), .init(at: instance.resetsAt, value: target)],
+            points: [.init(at: start, value: 0), .init(at: end, value: target)],
             label: s.budget, estimateLabel: s.budget, color: .secondary, recordsReadings: false))
         if let origin {
             inspectionSeries.append(InspectableSeries(
-                points: [.init(at: origin.at, value: origin.usedPercent), .init(at: instance.resetsAt, value: target)],
+                points: [.init(at: origin.at, value: origin.usedPercent), .init(at: end, value: target)],
                 label: s.budget, estimateLabel: s.budget, color: .secondary, recordsReadings: false))
         }
         return Chart {
             LineMark(x: .value("Time", start), y: .value("Percent", 0), series: .value("Line", "pace"))
                 .foregroundStyle(Color.secondary.opacity(origin == nil ? 0.7 : 0.3))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            LineMark(x: .value("Time", instance.resetsAt), y: .value("Percent", target), series: .value("Line", "pace"))
+            LineMark(x: .value("Time", end), y: .value("Percent", target), series: .value("Line", "pace"))
                 .foregroundStyle(Color.secondary.opacity(origin == nil ? 0.7 : 0.3))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             if let origin {
                 LineMark(x: .value("Time", origin.at), y: .value("Percent", origin.usedPercent), series: .value("Line", "repace"))
                     .foregroundStyle(Color.secondary.opacity(0.7))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                LineMark(x: .value("Time", instance.resetsAt), y: .value("Percent", target), series: .value("Line", "repace"))
+                LineMark(x: .value("Time", end), y: .value("Percent", target), series: .value("Line", "repace"))
                     .foregroundStyle(Color.secondary.opacity(0.7))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
@@ -320,13 +380,15 @@ struct UsageChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 1))
             }
         }
-        .chartXScale(domain: start...instance.resetsAt)
-        .chartYScale(domain: 0...100)
+        .chartXScale(domain: start...end)
+        .chartYScale(domain: 0...upper)
         .chartYAxis {
-            AxisMarks(position: .leading, values: [0, 50, 100]) { value in
+            AxisMarks(position: .leading, values: [0, upper / 2, upper]) { value in
                 AxisGridLine()
                 AxisValueLabel {
-                    if let percent = value.as(Int.self) { Text("\(percent)%") }
+                    if let percent = value.as(Double.self) {
+                        Text(percent.formatted(.number.precision(.fractionLength(0...1)).locale(store.locale)) + "%")
+                    }
                 }
             }
         }
@@ -334,7 +396,7 @@ struct UsageChart: View {
             AxisMarks(values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine()
                 AxisValueLabel {
-                    if let date = value.as(Date.self) { Text(axisLabel(date, kind: instance.kind)) }
+                    if let date = value.as(Date.self) { Text(axisLabel(date, kind: kind)) }
                 }
             }
         }
@@ -342,13 +404,13 @@ struct UsageChart: View {
         .frame(height: 130)
         .modifier(ChartInspection(
             series: inspectionSeries,
-            context: instance.id, locale: store.locale, hint: s.chartInspect,
+            context: "\(kind.rawValue)@\(end.timeIntervalSince1970)", locale: store.locale, hint: s.chartInspect,
             valueLabel: { $0.formatted(.number.precision(.fractionLength(0...6)).locale(store.locale)) + "%" }
         ))
     }
 
-    private func legend(_ instance: UsageHistory.Instance) -> some View {
-        let hasGap = UsageHistory.segments(instance).contains { !$0.measured }
+    private var legend: some View {
+        let hasGap = segments.contains { !$0.measured }
         return HStack(spacing: 12) {
             swatch(Color.accentColor, StrokeStyle(lineWidth: 2), s.used)
             swatch(Color.secondary.opacity(0.7), StrokeStyle(lineWidth: 1, dash: [3, 3]), s.budget)
@@ -371,20 +433,6 @@ struct UsageChart: View {
             .frame(width: 14, height: 8)
             Text(label)
         }
-    }
-
-    /// "13:00–18:00" for a 5-hour window, "Oct 12 – Oct 19" for the longer ones; a 5-hour window
-    /// not from today names its day.
-    private func rangeLabel(_ instance: UsageHistory.Instance) -> String {
-        let locale = store.locale
-        let day = Date.FormatStyle.dateTime.month(.abbreviated).day().locale(locale)
-        let time = Date.FormatStyle.dateTime.hour().minute().locale(locale)
-        let start = instance.startsAt
-        if instance.kind == .fiveHour {
-            let range = start.formatted(time) + "–" + instance.resetsAt.formatted(time)
-            return Calendar.current.isDate(start, inSameDayAs: now) ? range : start.formatted(day) + " " + range
-        }
-        return start.formatted(day) + " – " + instance.resetsAt.formatted(day)
     }
 
     private func axisLabel(_ date: Date, kind: WindowKind) -> String {

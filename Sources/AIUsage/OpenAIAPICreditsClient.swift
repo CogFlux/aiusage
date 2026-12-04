@@ -17,17 +17,18 @@ enum OpenAIAPICreditsClient {
 
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
 
-    static func fetchSpend(apiKey: String, cycle: DateInterval, now: Date) async throws -> Decimal {
-        let start = Int(cycle.start.timeIntervalSince1970)
-        let end = Int(min(now, cycle.end).timeIntervalSince1970)
-        guard start < end else { return 0 }
+    static func fetchCosts(apiKey: String, period: DateInterval, now: Date) async throws -> [OpenAIAPICredits.CostBucket] {
+        let start = Int(period.start.timeIntervalSince1970)
+        let end = Int(OpenAIAPICredits.costsQueryEnd(for: period, now: now).timeIntervalSince1970)
+        guard start < end else { return [] }
         var url = URLComponents(string: "https://api.openai.com/v1/organization/costs")!
         let query = [
             URLQueryItem(name: "start_time", value: String(start)),
             URLQueryItem(name: "end_time", value: String(end)),
+            URLQueryItem(name: "bucket_width", value: "1d"),
             URLQueryItem(name: "limit", value: "32"),
         ]
-        var spend: Decimal = 0
+        var buckets: [OpenAIAPICredits.CostBucket] = []
         var seenCursors: Set<String> = []
         var cursor: String?
         repeat {
@@ -39,12 +40,12 @@ enum OpenAIAPICreditsClient {
             guard let status = (response as? HTTPURLResponse)?.statusCode else { throw FetchError.malformed }
             guard (200..<300).contains(status) else { throw FetchError.http(status) }
             let page = try JSONDecoder().decode(OpenAIAPICredits.CostsPage.self, from: data)
-            spend += page.spend
+            buckets.append(contentsOf: page.buckets)
             cursor = page.nextPage
             if let cursor, !seenCursors.insert(cursor).inserted {
                 throw FetchError.malformed
             }
         } while cursor != nil
-        return max(0, spend)
+        return buckets
     }
 }

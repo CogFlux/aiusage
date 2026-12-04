@@ -21,6 +21,12 @@ public struct CodexUsage: Codable, Equatable, Sendable {
     public func window(_ kind: WindowKind) -> UsageWindow? {
         windows.first { $0.kind == kind }
     }
+
+    /// Before a quota window starts, Codex can report zero usage and a projected reset that
+    /// moves forward every poll. These projections do not belong in quota history or the chart.
+    public var chartWindows: [UsageWindow] {
+        windows.filter { $0.usedPercent > 0 || $0.observedAt >= $0.startsAt }
+    }
 }
 
 /// Parses the `result` of an `account/rateLimits/read` JSON-RPC response.

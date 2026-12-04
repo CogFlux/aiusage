@@ -254,11 +254,12 @@ struct WindowRow: View {
     /// What to say when the provider reports no such window; Claude's text by default.
     var idleText: String? = nil
     var resetLabel: ((_ date: String, _ countdown: String) -> String)? = nil
+    var title: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(strings.windowTitle(kind)).font(.headline)
+                Text(title ?? strings.windowTitle(kind)).font(.headline)
                 Spacer()
                 if let window {
                     Text((resetLabel ?? strings.resetsLine)(clock(window.resetsAt),

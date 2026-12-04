@@ -7,6 +7,17 @@ public enum OpenAIAPICredits {
         return calendar
     }
 
+    public static func calendarMonth(containing date: Date) -> DateInterval {
+        utcCalendar.dateInterval(of: .month, for: date)!
+    }
+
+    public static func costsQueryEnd(for period: DateInterval, now: Date) -> Date {
+        guard now > period.start, now < period.end else { return min(now, period.end) }
+        // A cutoff inside today's daily bucket omits it from the Costs response.
+        // Request through the next UTC midnight to include costs recorded today.
+        return utcCalendar.dateInterval(of: .day, for: now)?.end ?? now
+    }
+
     /// A current Pro subscription gives the billing timestamps directly. If only
     /// its end is available, use one month of costs leading up to that timestamp. Codex
     /// sometimes retains the old claims just after a renewal, so estimate one additional cycle.
@@ -44,35 +55,47 @@ public enum OpenAIAPICredits {
         return PaceCalculator.compute(budget, now: now)
     }
 
-    public struct CostsPage: Decodable {
-        private struct Bucket: Decodable {
-            struct Result: Decodable {
-                struct Amount: Decodable {
-                    let value: Decimal
-                    let currency: String
-                }
-
-                let amount: Amount
+    public struct CostBucket: Decodable, Sendable {
+        private struct Result: Decodable {
+            struct Amount: Decodable {
+                let value: Decimal
+                let currency: String
             }
 
-            let results: [Result]
+            let amount: Amount
         }
 
+        public let end: Date
         public let spend: Decimal
-        public let nextPage: String?
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            let buckets = try container.decode([Bucket].self, forKey: .data)
+            end = Date(timeIntervalSince1970: try container.decode(Double.self, forKey: .end))
             var spend: Decimal = 0
-            for amount in buckets.flatMap({ $0.results.map(\.amount) }) {
+            for result in try container.decode([Result].self, forKey: .results) {
+                let amount = result.amount
                 guard amount.currency.lowercased() == "usd" else {
-                    throw DecodingError.dataCorruptedError(forKey: .data, in: container,
+                    throw DecodingError.dataCorruptedError(forKey: .results, in: container,
                                                            debugDescription: "Expected costs in USD")
                 }
                 spend += amount.value
             }
             self.spend = spend
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case end = "end_time"
+            case results
+        }
+    }
+
+    public struct CostsPage: Decodable {
+        public let buckets: [CostBucket]
+        public let nextPage: String?
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            buckets = try container.decode([CostBucket].self, forKey: .data)
             if try container.decode(Bool.self, forKey: .hasMore) {
                 let cursor = try container.decode(String.self, forKey: .nextPage)
                 guard !cursor.isEmpty else {
@@ -90,5 +113,26 @@ public enum OpenAIAPICredits {
             case nextPage = "next_page"
             case hasMore = "has_more"
         }
+    }
+
+    /// Cumulative spend at each reported bucket's end. A partial last bucket
+    /// belongs at the request cutoff, not in the future.
+    public static func spendingPoints(buckets: [CostBucket], cycle: DateInterval, through: Date,
+                                      allowance: Decimal) -> [UsageHistory.Point] {
+        let cutoff = min(through, cycle.end)
+        guard allowance > 0, cutoff > cycle.start else { return [] }
+        var totalsByEnd: [Date: Decimal] = [:]
+        for bucket in buckets where bucket.end > cycle.start {
+            totalsByEnd[min(bucket.end, cutoff), default: 0] += bucket.spend
+        }
+        if totalsByEnd.isEmpty { totalsByEnd[cutoff] = 0 }
+        var points: [UsageHistory.Point] = [.init(at: cycle.start, usedPercent: 0)]
+        var spend: Decimal = 0
+        for end in totalsByEnd.keys.sorted() {
+            spend += totalsByEnd[end, default: 0]
+            let percent = NSDecimalNumber(decimal: max(0, spend) / allowance * 100).doubleValue
+            if percent.isFinite { points.append(.init(at: end, usedPercent: percent)) }
+        }
+        return points
     }
 }

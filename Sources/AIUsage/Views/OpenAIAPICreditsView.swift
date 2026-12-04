@@ -1,3 +1,4 @@
+import AIUsageCore
 import SwiftUI
 
 struct OpenAIAPICreditsSettings: View {
@@ -29,14 +30,24 @@ struct OpenAIAPICreditsSettings: View {
                 if let cycle = credits.cycle {
                     LabeledContent(credits.isRenewalEstimated ? s.openAIAPIEstimatedRenewal : s.openAIAPISubscriptionRenewal,
                                    value: cycle.end.formatted(.dateTime.month(.abbreviated).day().locale(store.locale)))
-                } else {
+                } else if credits.allowance > 0 {
                     Text(s.openAIAPICycleUnavailable).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     Link(s.openAIAPICreateKey, destination: OpenAIAPICreditsStore.adminKeysURL)
                     Spacer()
-                    Link(s.openAIAPIBilling, destination: OpenAIAPICreditsStore.billingURL)
+                    Link(s.openAIAPICreditGrants, destination: OpenAIAPICreditsStore.creditGrantsURL)
+                }
+                TextField(s.openAIAPIGrantTotal, value: $credits.grantTotalDraft, format: .number.locale(store.locale))
+                TextField(s.openAIAPIGrantUsed, value: $credits.grantUsedDraft, format: .number.locale(store.locale))
+                HStack {
+                    Button(s.openAIAPIRecordGrants, action: credits.recordGrantSnapshot)
+                        .disabled(credits.grantTotalDraft <= 0 || credits.grantUsedDraft < 0
+                                  || credits.grantUsedDraft > credits.grantTotalDraft)
+                    if credits.grantSnapshot != nil {
+                        Button(s.openAIAPIClearGrants, action: credits.clearGrantSnapshot)
+                    }
                 }
                 if let issue = credits.issue {
                     Text(s.openAIAPIIssue(issue)).font(.caption).foregroundStyle(.red)
@@ -68,45 +79,85 @@ struct OpenAIAPICreditsRow: View {
                         .foregroundStyle(.secondary)
                         .help(s.openAIAPIUpdated(timestamp))
                 }
+                if credits.budgetWindow != nil {
+                    ChartToggle(isShown: $store.showsOpenAIAPIChart)
+                        .accessibilityLabel(s.openAIAPICycleTitle + " · " + s.chartToggle)
+                }
                 Button(action: credits.refresh) {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(s.codexRefresh)
                 .help(s.codexRefresh)
-                .disabled(credits.isRefreshing || !credits.hasAPIKey || credits.allowance <= 0)
+                .disabled(credits.isRefreshing || !credits.hasAPIKey)
+            }
+            HStack(spacing: 8) {
+                if let monthSpend = credits.monthSpend {
+                    Text(s.openAIAPIMonthSpend(money(monthSpend))).monospacedDigit()
+                }
+                Spacer()
+                Link(s.openAIAPICreditGrants, destination: OpenAIAPICreditsStore.creditGrantsURL)
+            }
+            .font(.caption)
+            if let snapshot = credits.grantSnapshot {
+                let timestamp = snapshot.observedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(store.locale))
+                Text(s.openAIAPIGrantProgress(money(snapshot.used), money(snapshot.total)))
+                    .font(.caption).monospacedDigit()
+                Text(s.openAIAPIGrantReading(timestamp, money(snapshot.remaining)))
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if let spend = credits.spend, let window = credits.budgetWindow {
-                let allowance = credits.allowance
-                HStack(spacing: 8) {
-                    Text(s.openAIAPISpend(money(spend), money(allowance)))
-                    Spacer()
-                    Text(s.openAIAPIRemaining(money(max(0, allowance - spend))))
-                        .foregroundStyle(.secondary)
+                if store.showsOpenAIAPIChart, let cycle = credits.cycle {
+                    let points = credits.spendingPoints
+                    if !points.isEmpty {
+                        UsageWindowPlot(kind: .month, start: cycle.start, end: cycle.end,
+                                        segments: [.init(points: points, measured: true)],
+                                        checkpoint: credits.pace?.checkpoint, now: credits.now, showsOverage: true)
+                            .padding(10)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    }
                 }
-                .font(.caption).monospacedDigit()
+                HStack(spacing: 8) {
+                    Text(s.openAIAPISpend(money(spend), money(credits.allowance))).monospacedDigit()
+                    Spacer()
+                    if let period = credits.spendPeriod {
+                        Text(s.openAIAPICostPeriod(periodText(period, template: "MMMd")))
+                            .foregroundStyle(.secondary)
+                            .help(s.openAIAPICostPeriod(periodText(period, template: "yMMMdHm")))
+                    }
+                }
+                .font(.caption)
                 WindowRow(kind: .month, window: window, pace: credits.pace, idle: false,
                           now: credits.now, strings: s, locale: store.locale,
                           repace: .init(available: credits.canRepace, automatic: false,
                                         start: credits.repaceFromNow, clear: credits.clearCheckpoint),
-                          resetLabel: credits.isRenewalEstimated ? s.openAIAPIEstimatedReset : nil)
+                          resetLabel: credits.isRenewalEstimated ? s.openAIAPIEstimatedReset : nil,
+                          title: s.openAIAPICycleTitle)
             }
             if let issue = credits.issue {
                 Text(s.openAIAPIIssue(issue)).font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if !credits.hasAPIKey || credits.allowance <= 0 {
+            } else if !credits.hasAPIKey {
                 Text(s.openAIAPISetup).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if credits.cycle == nil {
+            } else if credits.monthSpend == nil || (credits.allowance > 0 && credits.cycle != nil && credits.spend == nil) {
+                Text(s.waitingForData).font(.caption).foregroundStyle(.secondary)
+            } else if credits.allowance > 0 && credits.cycle == nil {
                 Text(s.openAIAPICycleUnavailable).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if credits.spend == nil {
-                Text(s.waitingForData).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private func money(_ value: Decimal) -> String {
         value.formatted(.currency(code: "USD").locale(store.locale))
+    }
+
+    private func periodText(_ period: DateInterval, template: String) -> String {
+        let formatter = DateIntervalFormatter()
+        formatter.locale = store.locale
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateTemplate = template
+        return formatter.string(from: period.start, to: period.end)
     }
 }

@@ -193,7 +193,7 @@ final class CodexStore: ObservableObject {
                 // Before `usage`, so whoever observes the new usage also sees the current plan.
                 subscription = Self.readSubscription()
                 usage = fresh
-                history.record(fresh.windows)
+                history.record(fresh.chartWindows)
                 lastError = nil
                 lastErrorIsNetwork = false
             } catch CodexProbe.ProbeError.network {

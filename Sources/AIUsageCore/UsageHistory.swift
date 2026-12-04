@@ -43,6 +43,11 @@ public struct UsageHistory: Codable, Equatable, Sendable {
     public struct Segment: Equatable, Sendable {
         public var points: [Point]
         public var measured: Bool
+
+        public init(points: [Point], measured: Bool) {
+            self.points = points
+            self.measured = measured
+        }
     }
 
     /// Two reports of one window instance may disagree on `resetsAt` by a second or two.
@@ -106,9 +111,19 @@ public struct UsageHistory: Codable, Equatable, Sendable {
         return true
     }
 
-    /// The instances of `kind` that have readings, oldest first.
-    public func instances(of kind: WindowKind) -> [Instance] {
-        instances.filter { $0.kind == kind && !$0.points.isEmpty }.sorted { $0.resetsAt < $1.resetsAt }
+    /// Instances with readings in the plotted range, plus the current window if needed, oldest first.
+    public func instances(of kind: WindowKind, including current: UsageWindow? = nil) -> [Instance] {
+        var recorded = instances.filter { instance in
+            guard instance.kind == kind else { return false }
+            let start = instance.startsAt
+            return instance.points.contains { $0.at <= instance.resetsAt && $0.until >= start }
+        }
+        if let current, current.kind == kind, !recorded.contains(where: {
+            abs($0.resetsAt.timeIntervalSince(current.resetsAt)) <= Self.sameInstanceTolerance
+        }) {
+            recorded.append(Instance(kind: kind, resetsAt: current.resetsAt, points: []))
+        }
+        return recorded.sorted { $0.resetsAt < $1.resetsAt }
     }
 
     /// The recorded instance matching `window`, if any.

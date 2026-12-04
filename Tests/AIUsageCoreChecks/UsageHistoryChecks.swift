@@ -13,6 +13,8 @@ enum UsageHistoryChecks {
         storesChangePoints()
         ignoresStaleAndOutOfOrder()
         groupsByInstance()
+        includesCurrentWindowInDateOrder()
+        skipsLegacyPagesWithNoReadingsInRange()
         prunesEndedInstances()
         splitsLineAtGaps()
         roundTrips()
@@ -52,6 +54,40 @@ enum UsageHistoryChecks {
         Harness.equal(history.instance(matching: reading(0, 0, resetsAt: reset.addingTimeInterval(-30)))?.resetsAt, reset,
                       "matching tolerates jitter")
         Harness.equal(fives.first?.startsAt, reset.addingTimeInterval(-5 * 3600), "start from the kind's length")
+    }
+
+    static func includesCurrentWindowInDateOrder() {
+        let older = reset.addingTimeInterval(-5 * 3600)
+        let newer = reset.addingTimeInterval(5 * 3600)
+        let history = UsageHistory(instances: [
+            .init(kind: .fiveHour, resetsAt: newer, points: [.init(at: reset, usedPercent: 4)]),
+            .init(kind: .fiveHour, resetsAt: reset, points: []),
+            .init(kind: .fiveHour, resetsAt: older, points: [.init(at: older.addingTimeInterval(-60), usedPercent: 6)]),
+        ])
+
+        let pages = history.instances(of: .fiveHour, including: reading(0, 0))
+        Harness.equal(pages.map(\.resetsAt), [older, reset, newer], "current placeholder belongs in date order")
+        Harness.equal(pages.map { $0.points.isEmpty }, [false, true, false], "current page can have no readings")
+
+        let jittered = reading(0, 0, resetsAt: newer.addingTimeInterval(60))
+        Harness.equal(history.instances(of: .fiveHour, including: jittered).map(\.resetsAt), [older, newer],
+                      "a current window with matching readings uses the recorded page")
+    }
+
+    static func skipsLegacyPagesWithNoReadingsInRange() {
+        let kind = WindowKind.sevenDay
+        let previousReset = reset.addingTimeInterval(-kind.duration)
+        let previous = UsageHistory.Instance(kind: kind, resetsAt: previousReset,
+                                             points: [.init(at: previousReset.addingTimeInterval(-3600), usedPercent: 42)])
+        let projection = UsageHistory.Instance(kind: kind, resetsAt: reset.addingTimeInterval(-900),
+                                               points: [.init(at: previousReset.addingTimeInterval(-960), usedPercent: 0)])
+        let current = UsageHistory.Instance(kind: kind, resetsAt: reset,
+                                            points: [.init(at: previousReset.addingTimeInterval(-30), usedPercent: 0,
+                                                           until: previousReset.addingTimeInterval(30))])
+        let history = UsageHistory(instances: [previous, projection, current])
+        Harness.equal(history.instances(of: kind), [previous, current],
+                      "paging skips an out-of-range legacy projection and keeps a zero reading confirmed inside the range")
+        Harness.equal(history.instances.count, 3, "chart filtering preserves saved history")
     }
 
     static func prunesEndedInstances() {

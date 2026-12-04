@@ -171,9 +171,17 @@ struct Strings {
     let openAIAPIEstimatedReset: (_ date: String, _ countdown: String) -> String
     let openAIAPICycleUnavailable: String
     let openAIAPICreateKey: String
-    let openAIAPIBilling: String
+    let openAIAPICreditGrants: String
+    let openAIAPIGrantTotal: String
+    let openAIAPIGrantUsed: String
+    let openAIAPIRecordGrants: String
+    let openAIAPIClearGrants: String
+    let openAIAPIGrantProgress: (_ used: String, _ total: String) -> String
+    let openAIAPIGrantReading: (_ date: String, _ remaining: String) -> String
+    let openAIAPIMonthSpend: (_ spend: String) -> String
+    let openAIAPICycleTitle: String
     let openAIAPISpend: (_ spend: String, _ allowance: String) -> String
-    let openAIAPIRemaining: (_ remaining: String) -> String
+    let openAIAPICostPeriod: (_ range: String) -> String
     let openAIAPIUpdated: (_ time: String) -> String
     let openAIAPISetup: String
     let openAIAPIKeyFileError: String
@@ -481,23 +489,31 @@ struct Strings {
         codexNetworkError: "Codex could not reach chatgpt.com (network error). It will try again at the next refresh.",
         codexPaidThrough: { "renews \($0)" },
 
-        openAIAPICreditsTitle: "OpenAI API credits",
-        openAIAPICreditsEnable: "Show API credit usage",
-        openAIAPICreditsHint: "Estimates remaining credits from organization spend and the allowance you enter. Uses the Codex refresh schedule. Check API billing for the actual balance.",
+        openAIAPICreditsTitle: "OpenAI API spend",
+        openAIAPICreditsEnable: "Show API spend",
+        openAIAPICreditsHint: "Shows organization spend for the calendar month in UTC. To track your Pro budget, enter the amount granted this cycle. The first grant is prorated.",
         openAIAPIAdminKey: "Admin API key",
         openAIAPIKeyHint: "Use an Admin API key from the organization that received the credits, with permission to read organization usage and costs. The key is stored locally with owner-only permissions and sent only to api.openai.com.",
         openAIAPIRemoveKey: "Remove key",
-        openAIAPIAllowance: "Credit allowance (USD)",
+        openAIAPIAllowance: "Pro cycle grant (USD)",
         openAIAPISubscriptionRenewal: "ChatGPT Pro renewal",
         openAIAPIEstimatedRenewal: "Estimated ChatGPT Pro renewal",
         openAIAPIEstimatedReset: { "Est. renewal \($0) · \($1)" },
         openAIAPICycleUnavailable: "ChatGPT Pro billing dates are unavailable. Sign into Codex CLI with the ChatGPT Pro account linked to the credits and refresh.",
         openAIAPICreateKey: "Manage Admin API keys",
-        openAIAPIBilling: "Open API billing",
-        openAIAPISpend: { "\($0) spent / \($1) allowance" },
-        openAIAPIRemaining: { "Est. \($0) left" },
+        openAIAPICreditGrants: "View credit balance",
+        openAIAPIGrantTotal: "Website credit grants total (USD)",
+        openAIAPIGrantUsed: "Website credit grants used (USD)",
+        openAIAPIRecordGrants: "Save website reading",
+        openAIAPIClearGrants: "Clear website reading",
+        openAIAPIGrantProgress: { "Website credit grants · \($0) / \($1) used" },
+        openAIAPIGrantReading: { "Recorded \($0) · \($1) left" },
+        openAIAPIMonthSpend: { "This month (UTC) · \($0)" },
+        openAIAPICycleTitle: "Pro cycle budget",
+        openAIAPISpend: { "\($0) spent / \($1) budget" },
+        openAIAPICostPeriod: { "\($0) UTC" },
         openAIAPIUpdated: { "Last successful refresh \($0)" },
-        openAIAPISetup: "Set the Admin API key and credit allowance in Settings → Codex.",
+        openAIAPISetup: "Set the Admin API key in Settings → Codex.",
         openAIAPIKeyFileError: "Couldn't access the local OpenAI API key file.",
         openAIAPIInvalidKey: "The key contains invalid characters. Copy it again from the API Platform.",
         openAIAPIUnauthorized: "OpenAI denied access to organization costs. Use the linked organization's Admin API key with organization usage read access (api.usage.read).",
@@ -745,23 +761,31 @@ struct Strings {
         codexNetworkError: "Codex 无法连接 chatgpt.com（网络错误），下次刷新时会再试。",
         codexPaidThrough: { "\($0) 续费" },
 
-        openAIAPICreditsTitle: "OpenAI API 额度",
-        openAIAPICreditsEnable: "显示 API 额度进度",
-        openAIAPICreditsHint: "根据 API 组织支出和填写的赠送额度估算剩余金额，沿用 Codex 的刷新频率。实际余额以 API 账单为准。",
+        openAIAPICreditsTitle: "OpenAI API 支出",
+        openAIAPICreditsEnable: "显示 API 支出",
+        openAIAPICreditsHint: "按 UTC 自然月显示组织支出。要跟踪 Pro 周期预算，请填写本期实际获赠金额。首期按剩余时间折算。",
         openAIAPIAdminKey: "Admin API 密钥",
         openAIAPIKeyHint: "使用收到赠送额度的 API 组织的 Admin API 密钥，需有读取组织用量与支出的权限。密钥保存在本机，仅本用户可读写，只发送给 api.openai.com。",
         openAIAPIRemoveKey: "移除密钥",
-        openAIAPIAllowance: "赠送额度（美元）",
+        openAIAPIAllowance: "Pro 本期获赠额（美元）",
         openAIAPISubscriptionRenewal: "ChatGPT Pro 续费日",
         openAIAPIEstimatedRenewal: "预计 ChatGPT Pro 续费日",
         openAIAPIEstimatedReset: { "预计 \($0) 续费 · \($1)" },
         openAIAPICycleUnavailable: "暂时读不到 ChatGPT Pro 的账单周期。请在 Codex CLI 登录领取额度的 ChatGPT Pro 账号，然后刷新。",
         openAIAPICreateKey: "管理 Admin API 密钥",
-        openAIAPIBilling: "打开 API 账单",
-        openAIAPISpend: { "已支出 \($0) / 额度 \($1)" },
-        openAIAPIRemaining: { "预计剩余 \($0)" },
+        openAIAPICreditGrants: "查看官网余额",
+        openAIAPIGrantTotal: "官网赠额总计（美元）",
+        openAIAPIGrantUsed: "官网赠额已用（美元）",
+        openAIAPIRecordGrants: "保存官网读数",
+        openAIAPIClearGrants: "清除官网读数",
+        openAIAPIGrantProgress: { "官网赠额 · 已用 \($0) / \($1)" },
+        openAIAPIGrantReading: { "\($0) 记录 · 剩余 \($1)" },
+        openAIAPIMonthSpend: { "本月支出（UTC）· \($0)" },
+        openAIAPICycleTitle: "Pro 周期预算",
+        openAIAPISpend: { "支出 \($0) / 预算 \($1)" },
+        openAIAPICostPeriod: { "\($0) UTC" },
         openAIAPIUpdated: { "上次成功刷新 \($0)" },
-        openAIAPISetup: "在设置 → Codex 填写 Admin API 密钥和赠送额度。",
+        openAIAPISetup: "在设置 → Codex 填写 Admin API 密钥。",
         openAIAPIKeyFileError: "无法访问本地 OpenAI API 密钥文件。",
         openAIAPIInvalidKey: "密钥包含无效字符，请从 API 平台重新复制。",
         openAIAPIUnauthorized: "OpenAI 拒绝了组织支出查询。请使用已关联组织的 Admin API 密钥，并确认它有组织用量读取权限（api.usage.read）。",

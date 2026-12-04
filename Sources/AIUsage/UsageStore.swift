@@ -28,6 +28,7 @@ final class UsageStore: ObservableObject {
         static let layout = "providerLayout"
         static let panelSelection = "panelSelection"
         static let chartProviders = "panelCharts"
+        static let openAIAPIChart = "panelOpenAIAPIChart"
         static let checkpoints = "paceCheckpoints"
         static let restorePoints = "paceRestorePoints"
         static let lastSnapshot = "lastSnapshot"
@@ -162,6 +163,9 @@ final class UsageStore: ObservableObject {
     @Published var chartProviders: Set<Provider> {
         didSet { UserDefaults.standard.set(chartProviders.map(\.rawValue).sorted(), forKey: Keys.chartProviders) }
     }
+    @Published var showsOpenAIAPIChart: Bool {
+        didSet { UserDefaults.standard.set(showsOpenAIAPIChart, forKey: Keys.openAIAPIChart) }
+    }
     var notificationsSupported: Bool { notifier.isSupported }
     /// Persisted, so a relaunch does not repeat notifications that already fired.
     private var alertTracker = AlertTracker()
@@ -210,7 +214,16 @@ final class UsageStore: ObservableObject {
             layout = ProviderLayout(inMenuBar: [previous])
         }
         panelSelection = defaults.string(forKey: Keys.panelSelection).flatMap(Provider.init(rawValue:))
-        chartProviders = Set((defaults.stringArray(forKey: Keys.chartProviders) ?? []).compactMap(Provider.init(rawValue:)))
+        let visibleCharts = Set((defaults.stringArray(forKey: Keys.chartProviders) ?? []).compactMap(Provider.init(rawValue:)))
+        chartProviders = visibleCharts
+        if let saved = defaults.object(forKey: Keys.openAIAPIChart) as? Bool {
+            showsOpenAIAPIChart = saved
+        } else {
+            // Earlier builds opened both charts together. Carry that choice over once.
+            let wasShown = visibleCharts.contains(.codex)
+            showsOpenAIAPIChart = wasShown
+            defaults.set(wasShown, forKey: Keys.openAIAPIChart)
+        }
         claudePathOverride = defaults.string(forKey: Keys.claudePath) ?? ""
         menuBarKind = WindowKind(rawValue: defaults.string(forKey: Keys.menuBarKind) ?? "") ?? .fiveHour
         let storedLanguage = AppLanguage(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .system

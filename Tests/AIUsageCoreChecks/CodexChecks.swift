@@ -15,6 +15,7 @@ enum CodexChecks {
         fallsBackToTheSingleBucketView()
         skipsWindowsOfUnknownLength()
         resetLandsInTheFollowingMinute()
+        chartOmitsProjectedResetsBeforeAWindowStarts()
         alertsKnowTheirProvider()
         layoutKeepsEveryProviderOnce()
         layoutFiltersAndFallsBack()
@@ -92,6 +93,19 @@ enum CodexChecks {
         let reported: [Double] = [1_791_454_257, 1_791_454_260, 1_791_454_261]
         let resets = Set(reported.map { CodexParser.effectiveReset($0) })
         Harness.equal(resets, [Date(timeIntervalSince1970: 1_791_454_320)], "jitter absorbed, one minute later")
+    }
+
+    static func chartOmitsProjectedResetsBeforeAWindowStarts() {
+        let weeklyReset = at.addingTimeInterval(WindowKind.sevenDay.duration + 60)
+        let projection = UsageWindow(kind: .sevenDay, usedPercent: 0, resetsAt: weeklyReset, observedAt: at)
+        let zeroReading = UsageWindow(kind: .fiveHour, usedPercent: 0,
+                                      resetsAt: at.addingTimeInterval(3600), observedAt: at)
+        var usage = CodexUsage(observedAt: at, windows: [projection, zeroReading])
+        Harness.equal(usage.chartWindows, [zeroReading], "only the started window is charted")
+        Harness.equal(usage.window(.sevenDay), projection, "the quota display still receives its reported window")
+
+        usage.windows[0].usedPercent = 1
+        Harness.equal(usage.chartWindows, usage.windows, "usage proves the window started despite reset rounding")
     }
 
     static func alertsKnowTheirProvider() {
