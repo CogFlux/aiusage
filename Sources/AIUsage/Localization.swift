@@ -170,6 +170,14 @@ struct Strings {
     let openAIAPIEstimatedRenewal: String
     let openAIAPIEstimatedReset: (_ date: String, _ countdown: String) -> String
     let openAIAPICycleUnavailable: String
+    let openAIAPICycleSetup: String
+    let openAIAPIManualPeriod: String
+    let openAIAPIManualPeriodActive: String
+    let openAIAPIManualPeriodInactive: String
+    let openAIAPIManualPeriodHint: String
+    let openAIAPIManualPeriodStart: String
+    let openAIAPIManualPeriodEnd: String
+    let openAIAPIManualPeriodClear: String
     let openAIAPICreateKey: String
     let openAIAPICreditGrants: String
     let openAIAPIGrantTotal: String
@@ -180,6 +188,7 @@ struct Strings {
     let openAIAPIGrantReading: (_ date: String, _ remaining: String) -> String
     let openAIAPIMonthSpend: (_ spend: String) -> String
     let openAIAPICycleTitle: String
+    let openAIAPIManualCycleTitle: String
     let openAIAPISpend: (_ spend: String, _ allowance: String) -> String
     let openAIAPICostPeriod: (_ range: String) -> String
     let openAIAPIUpdated: (_ time: String) -> String
@@ -499,7 +508,15 @@ struct Strings {
         openAIAPISubscriptionRenewal: "ChatGPT Pro renewal",
         openAIAPIEstimatedRenewal: "Estimated ChatGPT Pro renewal",
         openAIAPIEstimatedReset: { "Est. renewal \($0) · \($1)" },
-        openAIAPICycleUnavailable: "ChatGPT Pro billing dates are unavailable. Sign into Codex CLI with the ChatGPT Pro account linked to the credits and refresh.",
+        openAIAPICycleUnavailable: "Codex has no current Pro billing dates. You can enter the dates below.",
+        openAIAPICycleSetup: "Codex has no current Pro billing dates. Set the billing period manually in Settings → Codex.",
+        openAIAPIManualPeriod: "Manual billing period",
+        openAIAPIManualPeriodActive: "Active",
+        openAIAPIManualPeriodInactive: "Outside saved dates",
+        openAIAPIManualPeriodHint: "Enter the actual start and end in your Mac’s time zone. Automatic detection resumes when this period ends.",
+        openAIAPIManualPeriodStart: "Period start",
+        openAIAPIManualPeriodEnd: "Period end",
+        openAIAPIManualPeriodClear: "Clear manual period",
         openAIAPICreateKey: "Manage Admin API keys",
         openAIAPICreditGrants: "View credit balance",
         openAIAPIGrantTotal: "Website credit grants total (USD)",
@@ -510,6 +527,7 @@ struct Strings {
         openAIAPIGrantReading: { "Recorded \($0) · \($1) left" },
         openAIAPIMonthSpend: { "This month (UTC) · \($0)" },
         openAIAPICycleTitle: "Pro cycle budget",
+        openAIAPIManualCycleTitle: "Pro cycle budget (manual dates)",
         openAIAPISpend: { "\($0) spent / \($1) budget" },
         openAIAPICostPeriod: { "\($0) UTC" },
         openAIAPIUpdated: { "Last successful refresh \($0)" },
@@ -771,7 +789,15 @@ struct Strings {
         openAIAPISubscriptionRenewal: "ChatGPT Pro 续费日",
         openAIAPIEstimatedRenewal: "预计 ChatGPT Pro 续费日",
         openAIAPIEstimatedReset: { "预计 \($0) 续费 · \($1)" },
-        openAIAPICycleUnavailable: "暂时读不到 ChatGPT Pro 的账单周期。请在 Codex CLI 登录领取额度的 ChatGPT Pro 账号，然后刷新。",
+        openAIAPICycleUnavailable: "Codex 暂无有效的 Pro 账期。你可以在下方填写实际账期。",
+        openAIAPICycleSetup: "Codex 暂无有效的 Pro 账期。请在设置 → Codex 填写手动账期。",
+        openAIAPIManualPeriod: "手动账期",
+        openAIAPIManualPeriodActive: "生效中",
+        openAIAPIManualPeriodInactive: "当前不在所填账期内",
+        openAIAPIManualPeriodHint: "按 Mac 的时区填写实际起止时间。该账期结束后，App 会恢复自动检测。",
+        openAIAPIManualPeriodStart: "账期开始",
+        openAIAPIManualPeriodEnd: "账期结束",
+        openAIAPIManualPeriodClear: "清除手动账期",
         openAIAPICreateKey: "管理 Admin API 密钥",
         openAIAPICreditGrants: "查看官网余额",
         openAIAPIGrantTotal: "官网赠额总计（美元）",
@@ -782,6 +808,7 @@ struct Strings {
         openAIAPIGrantReading: { "\($0) 记录 · 剩余 \($1)" },
         openAIAPIMonthSpend: { "本月支出（UTC）· \($0)" },
         openAIAPICycleTitle: "Pro 周期预算",
+        openAIAPIManualCycleTitle: "Pro 周期预算（手动账期）",
         openAIAPISpend: { "支出 \($0) / 预算 \($1)" },
         openAIAPICostPeriod: { "\($0) UTC" },
         openAIAPIUpdated: { "上次成功刷新 \($0)" },

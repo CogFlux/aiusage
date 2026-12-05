@@ -75,6 +75,8 @@ matching the API Platform's monthly spend period. Use **View credit balance** to
 For Pro budget tracking, enter the amount actually granted this cycle in USD. The first grant is prorated.
 The panel uses the Pro billing period from your Codex CLI sign-in for the budget and pace controls.
 If the dates are stale after renewal, the next cycle is marked as estimated.
+Use **Manual billing period** under **OpenAI API spend** to enter the actual start and end in your local time zone.
+The app uses the saved dates during that period and returns to automatic detection when it ends or you clear it.
 The key is stored in `~/Library/Application Support/AIUsage/openai-api.key` with owner-only permissions.
 Refreshes follow the Codex cadence and only query the OpenAI costs endpoint.
 

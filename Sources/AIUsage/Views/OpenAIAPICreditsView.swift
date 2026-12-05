@@ -27,13 +27,7 @@ struct OpenAIAPICreditsSettings: View {
                 Text(s.openAIAPIKeyHint).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField(s.openAIAPIAllowance, value: $credits.allowance, format: .number.locale(store.locale))
-                if let cycle = credits.cycle {
-                    LabeledContent(credits.isRenewalEstimated ? s.openAIAPIEstimatedRenewal : s.openAIAPISubscriptionRenewal,
-                                   value: cycle.end.formatted(.dateTime.month(.abbreviated).day().locale(store.locale)))
-                } else if credits.allowance > 0 {
-                    Text(s.openAIAPICycleUnavailable).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                billingPeriodSettings
                 HStack {
                     Link(s.openAIAPICreateKey, destination: OpenAIAPICreditsStore.adminKeysURL)
                     Spacer()
@@ -56,6 +50,41 @@ struct OpenAIAPICreditsSettings: View {
         } header: {
             Text(s.openAIAPICreditsTitle)
         }
+    }
+
+    private var billingPeriodSettings: some View {
+        Group {
+            if let cycle = credits.billingCycle, cycle.source != .manual {
+                LabeledContent(cycle.source == .estimated ? s.openAIAPIEstimatedRenewal : s.openAIAPISubscriptionRenewal,
+                               value: cycle.period.end.formatted(.dateTime.month(.abbreviated).day().locale(store.locale)))
+            } else if credits.billingCycle == nil, credits.allowance > 0 {
+                Text(s.openAIAPICycleUnavailable).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            DisclosureGroup {
+                Text(s.openAIAPIManualPeriodHint).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                DatePicker(s.openAIAPIManualPeriodStart, selection: $credits.manualStartDraft,
+                           displayedComponents: [.date, .hourAndMinute])
+                DatePicker(s.openAIAPIManualPeriodEnd, selection: $credits.manualEndDraft,
+                           displayedComponents: [.date, .hourAndMinute])
+                HStack {
+                    Button(s.deepseekSave, action: credits.saveManualPeriod)
+                        .disabled(!credits.canSaveManualPeriod)
+                    if credits.manualPeriod != nil {
+                        Button(s.openAIAPIManualPeriodClear, action: credits.clearManualPeriod)
+                    }
+                }
+            } label: {
+                if credits.manualPeriod != nil {
+                    LabeledContent(s.openAIAPIManualPeriod, value: credits.billingCycle?.source == .manual
+                                   ? s.openAIAPIManualPeriodActive : s.openAIAPIManualPeriodInactive)
+                } else {
+                    Text(s.openAIAPIManualPeriod)
+                }
+            }
+        }
+        .environment(\.locale, store.locale)
     }
 }
 
@@ -107,6 +136,7 @@ struct OpenAIAPICreditsRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let spend = credits.spend, let window = credits.budgetWindow {
+                let source = credits.billingCycle?.source
                 if store.showsOpenAIAPIChart, let cycle = credits.cycle {
                     let points = credits.spendingPoints
                     if !points.isEmpty {
@@ -131,8 +161,8 @@ struct OpenAIAPICreditsRow: View {
                           now: credits.now, strings: s, locale: store.locale,
                           repace: .init(available: credits.canRepace, automatic: false,
                                         start: credits.repaceFromNow, clear: credits.clearCheckpoint),
-                          resetLabel: credits.isRenewalEstimated ? s.openAIAPIEstimatedReset : nil,
-                          title: s.openAIAPICycleTitle)
+                          resetLabel: source == .estimated ? s.openAIAPIEstimatedReset : nil,
+                          title: source == .manual ? s.openAIAPIManualCycleTitle : s.openAIAPICycleTitle)
             }
             if let issue = credits.issue {
                 Text(s.openAIAPIIssue(issue)).font(.caption).foregroundStyle(.red)
@@ -143,7 +173,7 @@ struct OpenAIAPICreditsRow: View {
             } else if credits.monthSpend == nil || (credits.allowance > 0 && credits.cycle != nil && credits.spend == nil) {
                 Text(s.waitingForData).font(.caption).foregroundStyle(.secondary)
             } else if credits.allowance > 0 && credits.cycle == nil {
-                Text(s.openAIAPICycleUnavailable).font(.caption).foregroundStyle(.secondary)
+                Text(s.openAIAPICycleSetup).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

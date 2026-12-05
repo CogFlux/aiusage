@@ -18,6 +18,24 @@ public enum OpenAIAPICredits {
         return utcCalendar.dateInterval(of: .day, for: now)?.end ?? now
     }
 
+    public struct BillingCycle: Equatable {
+        public enum Source {
+            case subscription, estimated, manual
+        }
+
+        public let period: DateInterval
+        public let source: Source
+    }
+
+    public static func billingCycle(containing date: Date, subscription: CodexSubscription?,
+                                    manualPeriod: DateInterval?) -> BillingCycle? {
+        if let manualPeriod, manualPeriod.start <= date, date < manualPeriod.end {
+            return BillingCycle(period: manualPeriod, source: .manual)
+        }
+        guard let period = subscriptionCycle(containing: date, subscription: subscription) else { return nil }
+        return BillingCycle(period: period, source: subscription?.activeUntil == period.end ? .subscription : .estimated)
+    }
+
     /// A current Pro subscription gives the billing timestamps directly. If only
     /// its end is available, use one month of costs leading up to that timestamp. Codex
     /// sometimes retains the old claims just after a renewal, so estimate one additional cycle.

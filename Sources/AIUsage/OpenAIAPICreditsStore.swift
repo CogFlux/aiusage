@@ -10,6 +10,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
         static let allowance = "openAIAPICreditAllowance"
         static let checkpoints = "openAIAPICreditCheckpoints"
         static let grantSnapshot = "openAIAPICreditGrantSnapshot"
+        static let manualPeriod = "openAIAPICreditManualPeriod"
     }
 
     private static let keyFileURL = HookInstaller.supportDir.appendingPathComponent("openai-api.key")
@@ -68,6 +69,9 @@ final class OpenAIAPICreditsStore: ObservableObject {
     @Published var apiKeyDraft = ""
     @Published var grantTotalDraft: Decimal = 0
     @Published var grantUsedDraft: Decimal = 0
+    @Published var manualStartDraft: Date
+    @Published var manualEndDraft: Date
+    @Published private(set) var manualPeriod: DateInterval?
     @Published private(set) var hasAPIKey: Bool
     @Published private(set) var isRefreshing = false
     @Published private(set) var issue: Issue?
@@ -115,12 +119,15 @@ final class OpenAIAPICreditsStore: ObservableObject {
                                               through: reading.through, allowance: allowance)
     }
 
-    var cycle: DateInterval? {
-        OpenAIAPICredits.subscriptionCycle(containing: now, subscription: subscription)
+    var billingCycle: OpenAIAPICredits.BillingCycle? {
+        OpenAIAPICredits.billingCycle(containing: now, subscription: subscription, manualPeriod: manualPeriod)
     }
 
-    var isRenewalEstimated: Bool {
-        subscription?.activeUntil.map { $0 <= now } ?? false
+    var cycle: DateInterval? { billingCycle?.period }
+
+    var canSaveManualPeriod: Bool {
+        manualStartDraft < manualEndDraft
+            && (manualPeriod?.start != manualStartDraft || manualPeriod?.end != manualEndDraft)
     }
 
     var budgetWindow: UsageWindow? {
@@ -163,8 +170,42 @@ final class OpenAIAPICreditsStore: ObservableObject {
         grantSnapshot = snapshot
         grantTotalDraft = snapshot?.total ?? 0
         grantUsedDraft = snapshot?.used ?? 0
+        let manual = defaults.data(forKey: Keys.manualPeriod).flatMap { try? JSONDecoder().decode(DateInterval.self, from: $0) }
+        manualPeriod = manual
+        let minute = Self.currentMinute()
+        manualStartDraft = manual?.start ?? minute
+        manualEndDraft = manual?.end ?? minute
         hasAPIKey = FileManager.default.fileExists(atPath: Self.keyFileURL.path)
         if enabled { refresh() }
+    }
+
+    func saveManualPeriod() {
+        guard canSaveManualPeriod else { return }
+        let period = DateInterval(start: manualStartDraft, end: manualEndDraft)
+        guard let data = try? JSONEncoder().encode(period) else { return }
+        UserDefaults.standard.set(data, forKey: Keys.manualPeriod)
+        useManualPeriod(period)
+    }
+
+    func clearManualPeriod() {
+        UserDefaults.standard.removeObject(forKey: Keys.manualPeriod)
+        let minute = Self.currentMinute()
+        manualStartDraft = minute
+        manualEndDraft = minute
+        useManualPeriod(nil)
+    }
+
+    private static func currentMinute() -> Date {
+        let now = Date()
+        return Calendar.current.dateInterval(of: .minute, for: now)?.start ?? now
+    }
+
+    private func useManualPeriod(_ period: DateInterval?) {
+        now = Date()
+        let previousCycle = cycle
+        manualPeriod = period
+        if cycle != previousCycle { clearCheckpoint() }
+        restart(keepingMonthReading: true)
     }
 
     func recordGrantSnapshot() {
@@ -296,7 +337,10 @@ final class OpenAIAPICreditsStore: ObservableObject {
                                        idleCap: CodexStore.idleCap) * jitter
         let due = (lastPollAt ?? now).addingTimeInterval(wait).timeIntervalSince(now)
         var resets = [calendarMonth.end]
-        if allowance > 0, let cycle { resets.append(cycle.end) }
+        if allowance > 0 {
+            if let cycle { resets.append(cycle.end) }
+            if let manualPeriod { resets.append(manualPeriod.start) }
+        }
         let fireIn = RefreshPolicy.wait(due, wakingForResets: resets, now: now)
         timer = Timer.scheduledTimer(withTimeInterval: max(fireIn, 1), repeats: false) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -318,7 +362,10 @@ final class OpenAIAPICreditsStore: ObservableObject {
         let month = calendarMonth
         let currentCycle = allowance > 0 ? cycle : nil
         if monthReading?.period != month { monthReading = nil }
-        if reading?.period != currentCycle { reading = nil }
+        if let reading, reading.period != currentCycle {
+            if reading.period.end == currentCycle?.end { clearCheckpoint() }
+            self.reading = nil
+        }
 
         isRefreshing = true
         issue = nil
@@ -345,7 +392,8 @@ final class OpenAIAPICreditsStore: ObservableObject {
             self.now = Date()
             self.refreshTask = nil
             self.isRefreshing = false
-            if self.calendarMonth != month || (currentCycle != nil && self.cycle != currentCycle) {
+            let nextCycle = self.allowance > 0 ? self.cycle : nil
+            if self.calendarMonth != month || nextCycle != currentCycle {
                 self.refresh()
             } else {
                 self.scheduleNextPoll()

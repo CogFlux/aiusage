@@ -45,6 +45,23 @@ enum OpenAIAPICreditsChecks {
         Harness.equal(OpenAIAPICredits.subscriptionCycle(containing: february, subscription: plus), nil,
                       "Plus renewal is not used as the API grant cycle")
 
+        let manual = DateInterval(start: february, end: marchStart)
+        func selectedCycle(at date: Date, subscription: CodexSubscription?) -> OpenAIAPICredits.BillingCycle? {
+            OpenAIAPICredits.billingCycle(containing: date, subscription: subscription, manualPeriod: manual)
+        }
+        Harness.equal(selectedCycle(at: february, subscription: nil)?.period, manual,
+                      "A manual period supplies billing dates when the sign-in does not have them")
+        Harness.equal(selectedCycle(at: february, subscription: subscription)?.source, .manual,
+                      "The manual period takes precedence at its start")
+        Harness.equal(selectedCycle(at: february.addingTimeInterval(-1), subscription: subscription)?.source, .subscription,
+                      "A future manual period keeps automatic dates until it begins")
+        Harness.equal(selectedCycle(at: marchStart, subscription: subscription)?.source, .estimated,
+                      "Automatic detection resumes at the exclusive end of the manual period")
+        Harness.equal(selectedCycle(at: marchStart, subscription: nil), nil,
+                      "An expired manual period is never projected into a new cycle")
+        Harness.equal(OpenAIAPICredits.billingCycle(containing: february, subscription: subscription, manualPeriod: nil)?.period,
+                      detected, "Clearing the manual period restores the detected dates")
+
         let cycle = DateInterval(start: start, end: end)
         let midpoint = start.addingTimeInterval(cycle.duration / 2)
         let window = UsageWindow(kind: .month, usedPercent: 70, resetsAt: end, observedAt: midpoint)
