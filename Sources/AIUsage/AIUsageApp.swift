@@ -38,7 +38,7 @@ struct AIUsageApp: App {
         _deepseek = StateObject(wrappedValue: deepseek)
         let codex = CodexStore(notifier: notifier, strings: { store.strings }, locale: { store.locale })
         _codex = StateObject(wrappedValue: codex)
-        let openAIAPICredits = OpenAIAPICreditsStore()
+        let openAIAPICredits = OpenAIAPICreditsStore(codex: codex)
         _openAIAPICredits = StateObject(wrappedValue: openAIAPICredits)
         let opencodeGo = OpenCodeGoStore(notifier: notifier, strings: { store.strings }, locale: { store.locale })
         _opencodeGo = StateObject(wrappedValue: opencodeGo)

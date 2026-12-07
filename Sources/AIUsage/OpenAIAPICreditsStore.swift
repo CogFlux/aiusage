@@ -52,12 +52,13 @@ final class OpenAIAPICreditsStore: ObservableObject {
             restart()
         }
     }
-    @Published var allowance: Decimal {
+    @Published var manualAllowance: Decimal {
         didSet {
-            guard allowance != oldValue else { return }
-            UserDefaults.standard.set(NSDecimalNumber(decimal: allowance).stringValue, forKey: Keys.allowance)
-            clearCheckpoint()
-            if (oldValue > 0) != (allowance > 0) { restart(keepingMonthReading: true) }
+            guard manualAllowance != oldValue else { return }
+            UserDefaults.standard.set(NSDecimalNumber(decimal: manualAllowance).stringValue, forKey: Keys.allowance)
+            let previous = oldValue > 0 ? oldValue : estimatedAllowance ?? 0
+            if previous != effectiveAllowance { clearCheckpoint() }
+            if (previous > 0) != (effectiveAllowance > 0) { restart(keepingMonthReading: true) }
         }
     }
     @Published private var checkpoints: CheckpointBook {
@@ -80,6 +81,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
     @Published private var reading: Reading?
     @Published private var monthReading: Reading?
     @Published private var subscription: CodexSubscription?
+    @Published private var codexUsage: CodexUsage?
 
     private struct Reading: Sendable {
         let period: DateInterval
@@ -116,14 +118,28 @@ final class OpenAIAPICreditsStore: ObservableObject {
     var spendingPoints: [UsageHistory.Point] {
         guard let reading, reading.period == cycle else { return [] }
         return OpenAIAPICredits.spendingPoints(buckets: reading.buckets, cycle: reading.period,
-                                              through: reading.through, allowance: allowance)
+                                              through: reading.through, allowance: effectiveAllowance)
+    }
+
+    private var currentPlan: String? {
+        guard let codexUsage, abs(now.timeIntervalSince(codexUsage.observedAt)) <= CodexStore.staleAfter,
+              let plan = codexUsage.planType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !plan.isEmpty, plan != "unknown" else { return nil }
+        return plan
     }
 
     var billingCycle: OpenAIAPICredits.BillingCycle? {
-        OpenAIAPICredits.billingCycle(containing: now, subscription: subscription, manualPeriod: manualPeriod)
+        OpenAIAPICredits.billingCycle(containing: now, subscription: subscription,
+                                     manualPeriod: manualPeriod, currentPlan: currentPlan)
     }
 
     var cycle: DateInterval? { billingCycle?.period }
+
+    var estimatedAllowance: Decimal? { OpenAIAPICredits.standardAllowance(for: currentPlan ?? subscription?.plan) }
+
+    var effectiveAllowance: Decimal { manualAllowance > 0 ? manualAllowance : estimatedAllowance ?? 0 }
+
+    private var budgetCycle: DateInterval? { effectiveAllowance > 0 ? cycle : nil }
 
     var canSaveManualPeriod: Bool {
         manualStartDraft < manualEndDraft
@@ -131,8 +147,8 @@ final class OpenAIAPICreditsStore: ObservableObject {
     }
 
     var budgetWindow: UsageWindow? {
-        guard allowance > 0, let spend, let cycle, let reading else { return nil }
-        let usedPercent = NSDecimalNumber(decimal: spend / allowance * 100).doubleValue
+        guard let cycle = budgetCycle, let spend, let reading else { return nil }
+        let usedPercent = NSDecimalNumber(decimal: spend / effectiveAllowance * 100).doubleValue
         guard usedPercent.isFinite else { return nil }
         return UsageWindow(kind: .month, usedPercent: usedPercent, resetsAt: cycle.end, observedAt: reading.updatedAt)
     }
@@ -159,12 +175,13 @@ final class OpenAIAPICreditsStore: ObservableObject {
     private var lastPollAt: Date?
     private var menuOpenedAt: Date?
     private var jitter = Double.random(in: RefreshPolicy.jitter)
+    private var codexReadings: AnyCancellable?
 
-    init() {
+    init(codex: CodexStore) {
         let defaults = UserDefaults.standard
         enabled = defaults.bool(forKey: Keys.enabled)
-        allowance = Decimal(string: defaults.string(forKey: Keys.allowance) ?? "",
-                            locale: Locale(identifier: "en_US_POSIX")) ?? 0
+        manualAllowance = Decimal(string: defaults.string(forKey: Keys.allowance) ?? "",
+                                  locale: Locale(identifier: "en_US_POSIX")) ?? 0
         checkpoints = CheckpointBook(manual: CheckpointBook.decode(defaults.data(forKey: Keys.checkpoints)))
         let snapshot = GrantSnapshot.load(from: defaults)
         grantSnapshot = snapshot
@@ -176,7 +193,26 @@ final class OpenAIAPICreditsStore: ObservableObject {
         manualStartDraft = manual?.start ?? minute
         manualEndDraft = manual?.end ?? minute
         hasAPIKey = FileManager.default.fileExists(atPath: Self.keyFileURL.path)
+        codexUsage = codex.usage
+        codexReadings = codex.$usage.dropFirst().receive(on: RunLoop.main).sink { [weak self] usage in
+            self?.updateCodexUsage(usage)
+        }
         if enabled { refresh() }
+    }
+
+    private func updateCodexUsage(_ usage: CodexUsage?) {
+        let previousCycle = budgetCycle
+        let previousAllowance = effectiveAllowance
+        now = Date()
+        codexUsage = usage
+        clearCheckpointIfEstimateChanged(from: previousAllowance)
+        if previousCycle != budgetCycle { restart(keepingMonthReading: true) }
+    }
+
+    private func clearCheckpointIfEstimateChanged(from previous: Decimal) {
+        // A cold launch can briefly have no plan reading. Keep the saved checkpoint until an
+        // actual change in the budget is observed.
+        if previous > 0, effectiveAllowance > 0, previous != effectiveAllowance { clearCheckpoint() }
     }
 
     func saveManualPeriod() {
@@ -318,7 +354,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
         now = Date()
         menuOpenedAt = now
         guard enabled else { return }
-        if monthSpend == nil || (allowance > 0 && cycle != nil && spend == nil)
+        if monthSpend == nil || (budgetCycle != nil && spend == nil)
             || (updatedAt.map { now.timeIntervalSince($0) > CodexStore.refreshOnOpenAfter } ?? true) {
             refresh()
         } else if !isRefreshing {
@@ -337,7 +373,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
                                        idleCap: CodexStore.idleCap) * jitter
         let due = (lastPollAt ?? now).addingTimeInterval(wait).timeIntervalSince(now)
         var resets = [calendarMonth.end]
-        if allowance > 0 {
+        if effectiveAllowance > 0 {
             if let cycle { resets.append(cycle.end) }
             if let manualPeriod { resets.append(manualPeriod.start) }
         }
@@ -352,15 +388,17 @@ final class OpenAIAPICreditsStore: ObservableObject {
         timer?.invalidate()
         timer = nil
         let requestTime = Date()
+        let previousAllowance = effectiveAllowance
         now = requestTime
 
         let latestSubscription = CodexStore.readSubscription()
         if latestSubscription != subscription { subscription = latestSubscription }
+        clearCheckpointIfEstimateChanged(from: previousAllowance)
         guard let key = loadKey() else { return }
         lastPollAt = requestTime
         jitter = Double.random(in: RefreshPolicy.jitter)
         let month = calendarMonth
-        let currentCycle = allowance > 0 ? cycle : nil
+        let currentCycle = budgetCycle
         if monthReading?.period != month { monthReading = nil }
         if let reading, reading.period != currentCycle {
             if reading.period.end == currentCycle?.end { clearCheckpoint() }
@@ -392,7 +430,7 @@ final class OpenAIAPICreditsStore: ObservableObject {
             self.now = Date()
             self.refreshTask = nil
             self.isRefreshing = false
-            let nextCycle = self.allowance > 0 ? self.cycle : nil
+            let nextCycle = self.budgetCycle
             if self.calendarMonth != month || nextCycle != currentCycle {
                 self.refresh()
             } else {

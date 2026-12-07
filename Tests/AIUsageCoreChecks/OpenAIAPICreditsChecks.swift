@@ -34,6 +34,18 @@ enum OpenAIAPICreditsChecks {
                       DateInterval(start: end, end: nextEnd), "stale February claims preserve the 31st for one cycle")
         Harness.equal(OpenAIAPICredits.subscriptionCycle(containing: nextEnd, subscription: subscription), nil,
                       "stale claims are not projected beyond one extra cycle")
+        let aprilEnd = iso.date(from: "2027-04-30T16:30:00Z")!
+        Harness.equal(OpenAIAPICredits.billingCycle(containing: nextEnd, subscription: subscription,
+                                                   manualPeriod: nil, currentPlan: "pro")?.period,
+                      DateInterval(start: nextEnd, end: aprilEnd),
+                      "A current reading for the same tier lets stale claims estimate later periods")
+        let mayEnd = iso.date(from: "2027-05-31T16:30:00Z")!
+        Harness.equal(OpenAIAPICredits.subscriptionCycle(containing: aprilEnd, subscription: subscription, currentPlan: "pro_200"),
+                      DateInterval(start: aprilEnd, end: mayEnd), "The estimate retains the original month-end anniversary")
+        Harness.equal(OpenAIAPICredits.subscriptionCycle(containing: nextEnd, subscription: subscription, currentPlan: "prolite"),
+                      nil, "A different Pro tier cannot extend the old billing dates")
+        Harness.equal(OpenAIAPICredits.subscriptionCycle(containing: end, subscription: subscription, currentPlan: "plus"),
+                      nil, "A reported downgrade prevents estimates based on the expired Pro dates")
         let fresh = CodexSubscription(plan: "pro_200", activeStart: end, activeUntil: nextEnd)
         Harness.equal(OpenAIAPICredits.subscriptionCycle(containing: nextEnd.addingTimeInterval(-1), subscription: fresh),
                       DateInterval(start: end, end: nextEnd), "updated claims supply the next actual cycle")
@@ -61,6 +73,10 @@ enum OpenAIAPICreditsChecks {
                       "An expired manual period is never projected into a new cycle")
         Harness.equal(OpenAIAPICredits.billingCycle(containing: february, subscription: subscription, manualPeriod: nil)?.period,
                       detected, "Clearing the manual period restores the detected dates")
+        Harness.equal(OpenAIAPICredits.standardAllowance(for: "prolite"), 100, "Pro 100 standard allowance")
+        Harness.equal(OpenAIAPICredits.standardAllowance(for: "pro"), 200, "Pro 200 standard allowance")
+        Harness.equal(OpenAIAPICredits.standardAllowance(for: "promax"), 500, "Pro 500 standard allowance")
+        Harness.equal(OpenAIAPICredits.standardAllowance(for: "plus"), nil, "Plus has no Pro allowance estimate")
 
         let cycle = DateInterval(start: start, end: end)
         let midpoint = start.addingTimeInterval(cycle.duration / 2)

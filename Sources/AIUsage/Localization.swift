@@ -166,11 +166,14 @@ struct Strings {
     let openAIAPIKeyHint: String
     let openAIAPIRemoveKey: String
     let openAIAPIAllowance: String
+    let openAIAPIEstimatedAllowance: String
+    let openAIAPIUseEstimatedAllowance: String
     let openAIAPISubscriptionRenewal: String
     let openAIAPIEstimatedRenewal: String
     let openAIAPIEstimatedReset: (_ date: String, _ countdown: String) -> String
     let openAIAPICycleUnavailable: String
     let openAIAPICycleSetup: String
+    let openAIAPIManualSettings: String
     let openAIAPIManualPeriod: String
     let openAIAPIManualPeriodActive: String
     let openAIAPIManualPeriodInactive: String
@@ -180,6 +183,7 @@ struct Strings {
     let openAIAPIManualPeriodClear: String
     let openAIAPICreateKey: String
     let openAIAPICreditGrants: String
+    let openAIAPIWebsiteReading: String
     let openAIAPIGrantTotal: String
     let openAIAPIGrantUsed: String
     let openAIAPIRecordGrants: String
@@ -190,6 +194,7 @@ struct Strings {
     let openAIAPICycleTitle: String
     let openAIAPIManualCycleTitle: String
     let openAIAPISpend: (_ spend: String, _ allowance: String) -> String
+    let openAIAPIEstimatedSpend: (_ spend: String, _ allowance: String) -> String
     let openAIAPICostPeriod: (_ range: String) -> String
     let openAIAPIUpdated: (_ time: String) -> String
     let openAIAPISetup: String
@@ -500,16 +505,19 @@ struct Strings {
 
         openAIAPICreditsTitle: "OpenAI API spend",
         openAIAPICreditsEnable: "Show API spend",
-        openAIAPICreditsHint: "Shows organization spend for the calendar month in UTC. To track your Pro budget, enter the amount granted this cycle. The first grant is prorated.",
+        openAIAPICreditsHint: "Shows organization spend in UTC and estimates your Pro budget from the full-cycle plan allowance. The first grant is prorated.",
         openAIAPIAdminKey: "Admin API key",
         openAIAPIKeyHint: "Use an Admin API key from the organization that received the credits, with permission to read organization usage and costs. The key is stored locally with owner-only permissions and sent only to api.openai.com.",
         openAIAPIRemoveKey: "Remove key",
-        openAIAPIAllowance: "Pro cycle grant (USD)",
+        openAIAPIAllowance: "Custom cycle budget (USD)",
+        openAIAPIEstimatedAllowance: "Estimated plan budget",
+        openAIAPIUseEstimatedAllowance: "Use estimated plan budget",
         openAIAPISubscriptionRenewal: "ChatGPT Pro renewal",
         openAIAPIEstimatedRenewal: "Estimated ChatGPT Pro renewal",
         openAIAPIEstimatedReset: { "Est. renewal \($0) · \($1)" },
-        openAIAPICycleUnavailable: "Codex has no current Pro billing dates. You can enter the dates below.",
-        openAIAPICycleSetup: "Codex has no current Pro billing dates. Set the billing period manually in Settings → Codex.",
+        openAIAPICycleUnavailable: "No current Pro billing dates are available from Codex. You can set them under Manual adjustments.",
+        openAIAPICycleSetup: "Waiting for Pro billing dates. Manual adjustments are in Settings → Codex.",
+        openAIAPIManualSettings: "Manual adjustments",
         openAIAPIManualPeriod: "Manual billing period",
         openAIAPIManualPeriodActive: "Active",
         openAIAPIManualPeriodInactive: "Outside saved dates",
@@ -519,6 +527,7 @@ struct Strings {
         openAIAPIManualPeriodClear: "Clear manual period",
         openAIAPICreateKey: "Manage Admin API keys",
         openAIAPICreditGrants: "View credit balance",
+        openAIAPIWebsiteReading: "Record website balance",
         openAIAPIGrantTotal: "Website credit grants total (USD)",
         openAIAPIGrantUsed: "Website credit grants used (USD)",
         openAIAPIRecordGrants: "Save website reading",
@@ -529,6 +538,7 @@ struct Strings {
         openAIAPICycleTitle: "Pro cycle budget",
         openAIAPIManualCycleTitle: "Pro cycle budget (manual dates)",
         openAIAPISpend: { "\($0) spent / \($1) budget" },
+        openAIAPIEstimatedSpend: { "\($0) spent / \($1) est. budget" },
         openAIAPICostPeriod: { "\($0) UTC" },
         openAIAPIUpdated: { "Last successful refresh \($0)" },
         openAIAPISetup: "Set the Admin API key in Settings → Codex.",
@@ -781,16 +791,19 @@ struct Strings {
 
         openAIAPICreditsTitle: "OpenAI API 支出",
         openAIAPICreditsEnable: "显示 API 支出",
-        openAIAPICreditsHint: "按 UTC 自然月显示组织支出。要跟踪 Pro 周期预算，请填写本期实际获赠金额。首期按剩余时间折算。",
+        openAIAPICreditsHint: "按 UTC 自然月显示组织支出，并按套餐满周期额度估算 Pro 预算。首期赠额按剩余时间折算。",
         openAIAPIAdminKey: "Admin API 密钥",
         openAIAPIKeyHint: "使用收到赠送额度的 API 组织的 Admin API 密钥，需有读取组织用量与支出的权限。密钥保存在本机，仅本用户可读写，只发送给 api.openai.com。",
         openAIAPIRemoveKey: "移除密钥",
-        openAIAPIAllowance: "Pro 本期获赠额（美元）",
+        openAIAPIAllowance: "自订周期预算（美元）",
+        openAIAPIEstimatedAllowance: "套餐预算（估算）",
+        openAIAPIUseEstimatedAllowance: "改用套餐预算估算",
         openAIAPISubscriptionRenewal: "ChatGPT Pro 续费日",
         openAIAPIEstimatedRenewal: "预计 ChatGPT Pro 续费日",
         openAIAPIEstimatedReset: { "预计 \($0) 续费 · \($1)" },
-        openAIAPICycleUnavailable: "Codex 暂无有效的 Pro 账期。你可以在下方填写实际账期。",
-        openAIAPICycleSetup: "Codex 暂无有效的 Pro 账期。请在设置 → Codex 填写手动账期。",
+        openAIAPICycleUnavailable: "Codex 暂无有效的 Pro 账期。可展开「手动调整」填写。",
+        openAIAPICycleSetup: "等待 Pro 账期。可在设置 → Codex 的「手动调整」中填写。",
+        openAIAPIManualSettings: "手动调整",
         openAIAPIManualPeriod: "手动账期",
         openAIAPIManualPeriodActive: "生效中",
         openAIAPIManualPeriodInactive: "当前不在所填账期内",
@@ -800,6 +813,7 @@ struct Strings {
         openAIAPIManualPeriodClear: "清除手动账期",
         openAIAPICreateKey: "管理 Admin API 密钥",
         openAIAPICreditGrants: "查看官网余额",
+        openAIAPIWebsiteReading: "记录官网余额",
         openAIAPIGrantTotal: "官网赠额总计（美元）",
         openAIAPIGrantUsed: "官网赠额已用（美元）",
         openAIAPIRecordGrants: "保存官网读数",
@@ -810,6 +824,7 @@ struct Strings {
         openAIAPICycleTitle: "Pro 周期预算",
         openAIAPIManualCycleTitle: "Pro 周期预算（手动账期）",
         openAIAPISpend: { "支出 \($0) / 预算 \($1)" },
+        openAIAPIEstimatedSpend: { "支出 \($0) / 估算预算 \($1)" },
         openAIAPICostPeriod: { "\($0) UTC" },
         openAIAPIUpdated: { "上次成功刷新 \($0)" },
         openAIAPISetup: "在设置 → Codex 填写 Admin API 密钥。",

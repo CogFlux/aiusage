@@ -9,7 +9,7 @@ import Foundation
 public struct CodexSubscription: Codable, Equatable, Sendable {
     public static func isProPlan(_ plan: String?) -> Bool {
         guard let plan = plan?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
-        return plan == "pro" || plan == "prolite" || plan.hasPrefix("pro_") || plan.hasPrefix("pro-")
+        return plan == "pro" || plan == "prolite" || plan == "promax" || plan.hasPrefix("pro_") || plan.hasPrefix("pro-")
     }
 
     /// "plus", "pro", … as the claims name it.

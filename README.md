@@ -72,11 +72,10 @@ with a ChatGPT account (`codex login`). Details in [docs/data-contract.md](docs/
 Enable **Show API spend** in the Codex tab and enter an Admin API key with permission to read
 the organization's usage and costs. The panel shows month-to-date organization spend in UTC,
 matching the API Platform's monthly spend period. Use **View credit balance** to see the balance on the API Platform.
-For Pro budget tracking, enter the amount actually granted this cycle in USD. The first grant is prorated.
-The panel uses the Pro billing period from your Codex CLI sign-in for the budget and pace controls.
-If the dates are stale after renewal, the next cycle is marked as estimated.
-Use **Manual billing period** under **OpenAI API spend** to enter the actual start and end in your local time zone.
-The app uses the saved dates during that period and returns to automatic detection when it ends or you clear it.
+The app estimates the Pro budget from the full-cycle plan allowance. The actual grant can differ, for example
+when the first grant is prorated. The panel uses the dates from your Codex sign-in. If those are stale, recent
+Codex readings for the same Pro tier let it continue estimating from the previous renewal date.
+Expand **Manual adjustments** to enter an actual grant amount or billing period, or save a balance from the website.
 The key is stored in `~/Library/Application Support/AIUsage/openai-api.key` with owner-only permissions.
 Refreshes follow the Codex cadence and only query the OpenAI costs endpoint.
 

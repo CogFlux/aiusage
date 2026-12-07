@@ -28,31 +28,39 @@ public enum OpenAIAPICredits {
     }
 
     public static func billingCycle(containing date: Date, subscription: CodexSubscription?,
-                                    manualPeriod: DateInterval?) -> BillingCycle? {
+                                    manualPeriod: DateInterval?, currentPlan: String? = nil) -> BillingCycle? {
         if let manualPeriod, manualPeriod.start <= date, date < manualPeriod.end {
             return BillingCycle(period: manualPeriod, source: .manual)
         }
-        guard let period = subscriptionCycle(containing: date, subscription: subscription) else { return nil }
+        guard let period = subscriptionCycle(containing: date, subscription: subscription, currentPlan: currentPlan)
+        else { return nil }
         return BillingCycle(period: period, source: subscription?.activeUntil == period.end ? .subscription : .estimated)
+    }
+
+    /// Full-cycle amounts for the Pro tiers advertised by OpenAI. Actual grants require linking an
+    /// organization and can be prorated, so these are suitable as budget estimates only.
+    public static func standardAllowance(for plan: String?) -> Decimal? {
+        switch plan?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "prolite", "pro_100", "pro-100": return 100
+        case "pro", "pro_200", "pro-200": return 200
+        case "promax", "pro_500", "pro-500": return 500
+        default: return nil
+        }
     }
 
     /// A current Pro subscription gives the billing timestamps directly. If only
     /// its end is available, use one month of costs leading up to that timestamp. Codex
-    /// sometimes retains the old claims just after a renewal, so estimate one additional cycle.
-    public static func subscriptionCycle(containing date: Date, subscription: CodexSubscription?) -> DateInterval? {
+    /// can retain old claims across renewals. Estimate one cycle from the claims alone, and
+    /// continue estimating when a current Codex reading still shows the same Pro tier.
+    public static func subscriptionCycle(containing date: Date, subscription: CodexSubscription?,
+                                         currentPlan: String? = nil) -> DateInterval? {
         guard let subscription, CodexSubscription.isProPlan(subscription.plan),
               let end = subscription.activeUntil else { return nil }
         if date >= end {
-            // An observed Jan 31 → Feb 28 cycle points to a Mar 31 anniversary.
-            let nextEnd: Date?
-            if let start = subscription.activeStart,
-               utcCalendar.date(byAdding: .month, value: 1, to: start) == end {
-                nextEnd = utcCalendar.date(byAdding: .month, value: 2, to: start)
-            } else {
-                nextEnd = utcCalendar.date(byAdding: .month, value: 1, to: end)
-            }
-            guard let nextEnd, date < nextEnd else { return nil }
-            return DateInterval(start: end, end: nextEnd)
+            let matches = sameProTier(currentPlan, subscription.plan)
+            guard currentPlan == nil || matches else { return nil }
+            return projectedCycle(containing: date, activeStart: subscription.activeStart,
+                                  activeEnd: end, canContinue: matches)
         }
         guard let previousMonth = utcCalendar.date(byAdding: .month, value: -1, to: end) else { return nil }
         let start: Date
@@ -62,6 +70,32 @@ public enum OpenAIAPICredits {
             start = previousMonth
         }
         guard start <= date else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    private static func sameProTier(_ currentPlan: String?, _ cachedPlan: String?) -> Bool {
+        guard CodexSubscription.isProPlan(currentPlan), CodexSubscription.isProPlan(cachedPlan) else { return false }
+        if let current = standardAllowance(for: currentPlan), let cached = standardAllowance(for: cachedPlan) {
+            return current == cached
+        }
+        let normalize: (String?) -> String? = { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return normalize(currentPlan) == normalize(cachedPlan)
+    }
+
+    private static func projectedCycle(containing date: Date, activeStart: Date?, activeEnd: Date,
+                                       canContinue: Bool) -> DateInterval? {
+        let calendar = utcCalendar
+        // Keep the original anniversary if February clipped it, e.g. Jan 31 → Feb 28 → Mar 31.
+        let anchor = activeStart.flatMap { calendar.date(byAdding: .month, value: 1, to: $0) == activeEnd ? $0 : nil }
+            ?? activeEnd
+        let firstOffset = anchor == activeEnd ? 0 : 1
+        let months = calendar.dateComponents([.month], from: calendarMonth(containing: anchor).start,
+                                             to: calendarMonth(containing: date).start).month ?? firstOffset
+        guard let boundary = calendar.date(byAdding: .month, value: months, to: anchor) else { return nil }
+        let offset = boundary > date ? months - 1 : months
+        guard offset >= firstOffset, canContinue || offset == firstOffset,
+              let start = calendar.date(byAdding: .month, value: offset, to: anchor),
+              let end = calendar.date(byAdding: .month, value: offset + 1, to: anchor) else { return nil }
         return DateInterval(start: start, end: end)
     }
 
